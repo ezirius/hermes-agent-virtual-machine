@@ -36,10 +36,12 @@ The current active implementation surface is:
 - `libs/shared/shared/common.sh`
 - `scripts/shared/multipass/hermes-agent-vm-create`
 - `scripts/shared/multipass/hermes-agent-vm-install`
+- `scripts/shared/multipass/hermes-agent-vm-bootstrap`
 - `scripts/shared/multipass/hermes-agent-vm-run`
 - `tests/shared/multipass/test-hermes-agent-vm-create.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-install.sh`
-- `tests/shared/multipass/test-hermes-agent-run.sh`
+- `tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh`
+- `tests/shared/multipass/test-hermes-agent-vm-run.sh`
 - `AGENTS.md`
 - `README.md`
 
@@ -58,7 +60,7 @@ It currently owns:
 - shared workspace base directory
 - shared mount subdirectory and guest mount path
 - VM username and home path
-- Hermes persistence-root and symlink paths
+- Hermes persistence-root and persisted symlink paths
 - dashboard base port and workspace dashboard offsets
 - apt prerequisite packages
 - optional Brew-managed packages
@@ -279,12 +281,16 @@ The active workflows are covered by:
 
 - `tests/shared/multipass/test-hermes-agent-vm-create.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-install.sh`
+- `tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh`
+- `tests/shared/multipass/test-hermes-agent-vm-run.sh`
 
 Run them with:
 
 ```bash
-tests/shared/multipass/test-hermes-agent-vm-create.sh
-tests/shared/multipass/test-hermes-agent-vm-install.sh
+bash tests/shared/multipass/test-hermes-agent-vm-create.sh
+bash tests/shared/multipass/test-hermes-agent-vm-install.sh
+bash tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh
+bash tests/shared/multipass/test-hermes-agent-vm-run.sh
 ```
 
-Both tests are fake-repo characterization tests with stubbed system commands.
+All active tests are fake-repo characterization tests with stubbed system commands.

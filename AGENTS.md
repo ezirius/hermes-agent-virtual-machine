@@ -43,7 +43,7 @@ The current active implementation surface is:
 - `tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-create.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-install.sh`
-- `tests/shared/multipass/test-hermes-agent-run.sh`
+- `tests/shared/multipass/test-hermes-agent-vm-run.sh`
 
 Keep rules, documentation, and behavior aligned with these files.
 
@@ -169,7 +169,7 @@ This script currently:
 15. treats the dashboard as running only when the Hermes dashboard HTTP status endpoint responds on the derived port
 16. tracks the background dashboard process with a PID file and waits for an already-starting dashboard before deciding to restart it
 17. fails with the real dashboard startup error when the dashboard process exits or the HTTP status endpoint never becomes ready
-18. opens the dashboard in the default browser only when this workflow started it
+18. opens the dashboard in the default browser on every successful run once the dashboard is healthy
 19. opens a fresh Hermes CLI session on the VM every time the workflow runs
 
 ## Shared Config Rules
@@ -241,7 +241,7 @@ For interactive selection prompts, keep the contract simple:
 - Keep `tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh` green.
 - Keep `tests/shared/multipass/test-hermes-agent-vm-create.sh` green.
 - Keep `tests/shared/multipass/test-hermes-agent-vm-install.sh` green.
-- Keep `tests/shared/multipass/test-hermes-agent-run.sh` green.
+- Keep `tests/shared/multipass/test-hermes-agent-vm-run.sh` green.
 - Prefer fake repo tests with stubbed system commands for shared script behavior.
 - Cover interactive selection behavior, invalid input retries, EOF handling, and
   final command construction.

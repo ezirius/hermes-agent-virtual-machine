@@ -476,4 +476,4 @@ test_fails_clearly_when_dashboard_support_is_missing
 test_surfaces_dashboard_startup_failure
 test_help_and_documentation_headers
 
-printf 'PASS: test-hermes-agent-run.sh\n'
+printf 'PASS: test-hermes-agent-vm-run.sh\n'
