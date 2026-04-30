@@ -39,9 +39,11 @@ The current active implementation surface is:
 - `scripts/shared/multipass/hermes-agent-vm-bootstrap`
 - `scripts/shared/multipass/hermes-agent-vm-create`
 - `scripts/shared/multipass/hermes-agent-vm-install`
+- `scripts/shared/multipass/hermes-agent-run`
 - `tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-create.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-install.sh`
+- `tests/shared/multipass/test-hermes-agent-run.sh`
 
 Keep rules, documentation, and behavior aligned with these files.
 
@@ -119,11 +121,11 @@ This script currently:
 14. ensures `~/.hermes` exists as a local directory inside the VM
 15. ensures the configured persisted Hermes files and directories are linked inside `~/.hermes`
 16. waits for exec readiness with bounded retries and per-attempt output
-17. installs only missing apt prerequisite packages
+17. checks each configured apt prerequisite individually and installs only missing packages whose dpkg status is not `install ok installed`
 18. installs Homebrew only when Brew packages are configured and Brew is missing
-19. installs only missing Brew packages
-20. installs Hermes Agent only when `hermes` is missing, using the pinned release tag for both the installer script and the cloned checkout
-21. restores the persisted symlinks for `.env`, `auth.json`, and `config.yaml` when upstream setup overwrites them with local files
+19. checks each configured Brew package individually and installs only missing packages
+20. installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the pinned release tag for both the installer script and the cloned checkout
+21. restores the persisted symlinks for `.env`, `auth.json`, and `config.yaml` when upstream setup overwrites them with local files, including reruns on already installed VMs
 22. leaves the live Hermes checkout under `~/.hermes/hermes-agent` on the VM-local filesystem
 23. delegates to the upstream Hermes installer as-is
 
@@ -145,6 +147,28 @@ This script currently:
 12. resolves the newest Hermes agent virtual machine for that workspace
 13. runs the install workflow against the resolved virtual machine
 
+### `scripts/shared/multipass/hermes-agent-run`
+
+This script currently:
+
+1. detects repo root from the script path
+2. requires `configs/shared/multipass/multipass-shared.conf`
+3. accepts either no arguments, one full VM name argument, or `--help`
+4. rejects `-h`, unknown flags, and extra positional arguments
+5. discovers only Hermes agent virtual machines from `multipass list --format csv`
+6. groups discovered VMs by workspace suffix in the VM name
+7. shows global numeric selection with `|`-separated state labels
+8. starts a selected stopped or suspended VM automatically
+9. waits for exec readiness with bounded retries and per-attempt output
+10. validates that the selected VM mount target matches `VM_GUEST_MOUNT_PATH`
+11. checks the Hermes gateway with `hermes gateway status`
+12. starts the Hermes gateway when it is not already running
+13. derives the dashboard port from the base port plus the configured workspace offset
+14. checks whether the dashboard is already listening on the derived port
+15. starts the dashboard on the derived port when it is not already running
+16. opens the dashboard in the default browser only when this workflow started it
+17. opens a fresh Hermes CLI session on the VM every time the workflow runs
+
 ## Shared Config Rules
 
 `configs/shared/multipass/multipass-shared.conf` is the current shared app
@@ -159,6 +183,7 @@ It is the right place for:
 - shared mount subdirectory and guest mount path
 - VM username and home path
 - Hermes persistence-root and home-state paths
+- dashboard base port and workspace dashboard offsets
 - apt prerequisite packages
 - optional Brew-managed packages
 - upstream install URLs
@@ -213,6 +238,7 @@ For interactive selection prompts, keep the contract simple:
 - Keep `tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh` green.
 - Keep `tests/shared/multipass/test-hermes-agent-vm-create.sh` green.
 - Keep `tests/shared/multipass/test-hermes-agent-vm-install.sh` green.
+- Keep `tests/shared/multipass/test-hermes-agent-run.sh` green.
 - Prefer fake repo tests with stubbed system commands for shared script behavior.
 - Cover interactive selection behavior, invalid input retries, EOF handling, and
   final command construction.

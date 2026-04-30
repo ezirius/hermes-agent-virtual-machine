@@ -36,8 +36,10 @@ The current active implementation surface is:
 - `libs/shared/shared/common.sh`
 - `scripts/shared/multipass/hermes-agent-vm-create`
 - `scripts/shared/multipass/hermes-agent-vm-install`
+- `scripts/shared/multipass/hermes-agent-run`
 - `tests/shared/multipass/test-hermes-agent-vm-create.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-install.sh`
+- `tests/shared/multipass/test-hermes-agent-run.sh`
 - `AGENTS.md`
 - `README.md`
 
@@ -57,6 +59,7 @@ It currently owns:
 - shared mount subdirectory and guest mount path
 - VM username and home path
 - Hermes persistence-root and symlink paths
+- dashboard base port and workspace dashboard offsets
 - apt prerequisite packages
 - optional Brew-managed packages
 - upstream install URLs for Hermes and Homebrew
@@ -83,6 +86,8 @@ The current pinned values are:
 | `VM_EXEC_READY_SLEEP_SECONDS` | `5` |
 | `VM_APT_PREREQUISITES` | `git curl ca-certificates` |
 | `VM_BREW_PACKAGES` | `nushell` |
+| `HERMES_DASHBOARD_PORT` | `9119` |
+| `VM_WORKSPACE_DASHBOARD_OFFSETS` | `ezirius:10000 nala:20000` |
 
 ## `scripts/shared/multipass/hermes-agent-vm-create`
 
@@ -196,12 +201,44 @@ Behavior:
 14. Ensures `/home/ubuntu/.hermes` exists as a local directory inside the VM.
 15. Ensures the configured persisted Hermes files and directories are linked inside `/home/ubuntu/.hermes`.
 16. Leaves the live Hermes checkout under `/home/ubuntu/.hermes/hermes-agent` on the VM-local filesystem.
-17. Installs only missing apt prerequisite packages.
+17. Checks each configured apt prerequisite individually and installs only missing packages whose dpkg status is not `install ok installed`.
 18. Installs Homebrew only when `VM_BREW_PACKAGES` is non-empty and Brew is missing.
-19. Installs only missing Brew packages.
-20. Installs Hermes Agent only when `hermes` is missing, using the pinned release tag for both the installer script and the cloned checkout.
-21. Restores the persisted symlinks for `.env`, `auth.json`, and `config.yaml` when upstream setup overwrites them with local files.
+19. Checks each configured Brew package individually and installs only missing packages.
+20. Installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the pinned release tag for both the installer script and the cloned checkout.
+21. Restores the persisted symlinks for `.env`, `auth.json`, and `config.yaml` when upstream setup overwrites them with local files, including reruns on already installed VMs.
 22. Delegates to the upstream Hermes installer as-is.
+
+## `scripts/shared/multipass/hermes-agent-run`
+
+This script ensures one installed Hermes agent virtual machine is ready for interactive use.
+
+Usage:
+
+```text
+Usage: hermes-agent-run [vm-name]
+```
+
+Supported forms:
+
+- `hermes-agent-run`
+- `hermes-agent-run <full-vm-name>`
+- `hermes-agent-run --help`
+
+Behavior:
+
+1. Detects the repo root from the script location.
+2. Requires `configs/shared/multipass/multipass-shared.conf`.
+3. Accepts either an explicit full VM name or no VM name.
+4. When no VM name is passed, lists only matching Hermes agent virtual machines.
+5. Starts a selected stopped or suspended VM automatically.
+6. Waits for `multipass exec` readiness with bounded retries.
+7. Validates that the selected VM uses the configured Hermes mount target.
+8. Checks the gateway with `hermes gateway status` and starts it when needed.
+9. Derives the dashboard port from the official base port `9119` plus the configured workspace offset.
+10. Uses port `19119` for `ezirius` and `29119` for `nala`.
+11. Starts the dashboard when it is not already listening on the derived port.
+12. Opens the dashboard in the default browser only when this workflow started it.
+13. Opens a fresh Hermes CLI session on the VM every time the workflow runs.
 
 Selection output shape:
 
