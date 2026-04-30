@@ -8,9 +8,7 @@ SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 # shellcheck disable=SC1091
 source "$SCRIPT_DIR/../../../libs/shared/shared/common.sh"
 
-VM_NAMES=()
-VM_STATES=()
-VM_IPS=()
+VM_RECORDS=()
 SELECTED_VM_NAME=''
 GATEWAY_STATUS_OUTPUT=''
 
@@ -108,12 +106,33 @@ wait_for_vm_exec_ready() {
   fail "Virtual machine did not become exec-ready: $vm_name"
 }
 
-load_virtual_machines() {
+matching_vm_record() {
+  local vm_name="$1"
+  local record
+  local name_field
+
+  for record in "${VM_RECORDS[@]}"; do
+    name_field="${record#*|}"
+    name_field="${name_field#*|}"
+    name_field="${name_field%%|*}"
+    if [[ "$name_field" == "$vm_name" ]]; then
+      printf '%s\n' "$record"
+      return 0
+    fi
+  done
+
+  return 1
+}
+
+load_virtual_machine_records() {
   local records_file
   local line
   local name_field
   local state_field
   local ip_field
+  local workspace_name
+  local timestamp_token
+  local sorted_line
 
   records_file="$(mktemp)"
   if multipass list --format csv > "$records_file"; then
@@ -123,9 +142,7 @@ load_virtual_machines() {
     fail 'Unable to list Multipass virtual machines.'
   fi
 
-  VM_NAMES=()
-  VM_STATES=()
-  VM_IPS=()
+  VM_RECORDS=()
 
   while IFS= read -r line || [[ -n "$line" ]]; do
     [[ -n "$line" ]] || continue
@@ -133,15 +150,27 @@ load_virtual_machines() {
     IFS=',' read -r name_field state_field ip_field _rest <<EOF
 $line
 EOF
-    if [[ "$name_field" =~ ^hermes-agent-[0-9]+-[0-9]+-[0-9]+-[0-9]{8}-[0-9]{6}-(.+)$ ]]; then
-      VM_NAMES+=("$name_field")
-      VM_STATES+=("$state_field")
-      VM_IPS+=("$ip_field")
+    if [[ "$name_field" =~ ^hermes-agent-[0-9]+-[0-9]+-[0-9]+-([0-9]{8})-([0-9]{6})-(.+)$ ]]; then
+      workspace_name="${BASH_REMATCH[3]}"
+      timestamp_token="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+      VM_RECORDS+=("$workspace_name|$timestamp_token|$name_field|$state_field|$ip_field")
     fi
   done < "$records_file"
   rm -f "$records_file"
 
-  [[ ${#VM_NAMES[@]} -gt 0 ]] || fail 'No Hermes agent virtual machines were found.'
+  [[ ${#VM_RECORDS[@]} -gt 0 ]] || fail 'No Hermes agent virtual machines were found.'
+
+  records_file="$(mktemp)"
+  for sorted_line in "${VM_RECORDS[@]}"; do
+    printf '%s\n' "$sorted_line" >> "$records_file"
+  done
+
+  VM_RECORDS=()
+  while IFS= read -r sorted_line || [[ -n "$sorted_line" ]]; do
+    [[ -n "$sorted_line" ]] || continue
+    VM_RECORDS+=("$sorted_line")
+  done < <(sort -t '|' -k1,1 -k2,2r "$records_file")
+  rm -f "$records_file"
 }
 
 virtual_machine_workspace() {
@@ -157,39 +186,31 @@ virtual_machine_workspace() {
 
 virtual_machine_state() {
   local vm_name="$1"
-  local index
+  local record
 
-  for index in "${!VM_NAMES[@]}"; do
-    [[ "${VM_NAMES[$index]}" == "$vm_name" ]] || continue
-    printf '%s\n' "${VM_STATES[$index]}"
-    return 0
-  done
+  record="$(matching_vm_record "$vm_name")" || fail "Unknown virtual machine: $vm_name"
+  record="${record#*|}"
+  record="${record#*|}"
+  record="${record#*|}"
+  printf '%s\n' "${record%%|*}"
+  return 0
 
-  fail "Unknown virtual machine: $vm_name"
 }
 
 virtual_machine_ip() {
   local vm_name="$1"
-  local index
+  local record
 
-  for index in "${!VM_NAMES[@]}"; do
-    [[ "${VM_NAMES[$index]}" == "$vm_name" ]] || continue
-    printf '%s\n' "${VM_IPS[$index]}"
-    return 0
-  done
+  record="$(matching_vm_record "$vm_name")" || fail "Unknown virtual machine: $vm_name"
+  printf '%s\n' "${record##*|}"
+  return 0
 
-  fail "Unknown virtual machine: $vm_name"
 }
 
 virtual_machine_exists() {
   local vm_name="$1"
-  local candidate_name
 
-  for candidate_name in "${VM_NAMES[@]}"; do
-    [[ "$candidate_name" == "$vm_name" ]] && return 0
-  done
-
-  return 1
+  matching_vm_record "$vm_name" >/dev/null 2>&1
 }
 
 validate_virtual_machine_name() {
@@ -201,16 +222,18 @@ validate_virtual_machine_name() {
 print_virtual_machine_options() {
   local index=1
   local current_workspace=''
+  local record
   local vm_name
   local workspace_name
   local state_name
-  local record_index
-
+  
   printf 'Available Hermes agent virtual machines\n\n'
-  for record_index in "${!VM_NAMES[@]}"; do
-    vm_name="${VM_NAMES[$record_index]}"
-    workspace_name="$(virtual_machine_workspace "$vm_name")"
-    state_name="${VM_STATES[$record_index]}"
+  for record in "${VM_RECORDS[@]}"; do
+    workspace_name="${record%%|*}"
+    vm_name="${record#*|}"
+    vm_name="${vm_name#*|}"
+    state_name="${vm_name#*|}"
+    vm_name="${vm_name%%|*}"
 
     if [[ "$workspace_name" != "$current_workspace" ]]; then
       [[ -z "$current_workspace" ]] || printf '\n'
@@ -245,8 +268,11 @@ select_virtual_machine_interactively() {
 
     if [[ "$selection" =~ ^[0-9]+$ ]]; then
       selected_index=$((selection - 1))
-      if (( selected_index >= 0 && selected_index < ${#VM_NAMES[@]} )); then
-        SELECTED_VM_NAME="${VM_NAMES[$selected_index]}"
+      if (( selected_index >= 0 && selected_index < ${#VM_RECORDS[@]} )); then
+        SELECTED_VM_NAME="${VM_RECORDS[$selected_index]}"
+        SELECTED_VM_NAME="${SELECTED_VM_NAME#*|}"
+        SELECTED_VM_NAME="${SELECTED_VM_NAME#*|}"
+        SELECTED_VM_NAME="${SELECTED_VM_NAME%%|*}"
         return 0
       fi
     fi
@@ -383,7 +409,14 @@ dashboard_is_running() {
 
   quoted_port="$(shell_quote "$dashboard_port")"
   run_vm_bash "$vm_name" "# check_dashboard_health
-python3 -c 'import json, sys, urllib.request; port = int(sys.argv[1]); response = urllib.request.urlopen(\"http://127.0.0.1:%d/api/status\" % port, timeout=1); data = json.load(response); raise SystemExit(0 if isinstance(data, dict) else 1)' $quoted_port"
+python3 -c 'import json, sys, urllib.request
+port = int(sys.argv[1])
+try:
+    response = urllib.request.urlopen(\"http://127.0.0.1:%d/api/status\" % port, timeout=1)
+    data = json.load(response)
+except Exception:
+    raise SystemExit(1)
+raise SystemExit(0 if isinstance(data, dict) else 1)' $quoted_port"
 }
 
 dashboard_is_supported() {
@@ -574,7 +607,7 @@ main() {
   root_path="$(repo_root_from_script_path "$SCRIPT_PATH")"
   load_shared_config "$root_path"
   require_command multipass
-  load_virtual_machines
+  load_virtual_machine_records
 
   if [[ $# -eq 1 ]]; then
     vm_name="$1"

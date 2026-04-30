@@ -1,0 +1,344 @@
+#!/usr/bin/env bash
+# Open Nushell or run one explicit command inside one Hermes agent virtual machine.
+
+set -euo pipefail
+
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/../../../libs/shared/shared/common.sh"
+
+VM_RECORDS=()
+SELECTED_VM_NAME=''
+
+show_usage() {
+  show_help "Usage: $(basename "$0") [vm-name] [command] [args...]
+
+Open Nushell or run one explicit command inside one Hermes agent virtual machine.
+
+Arguments:
+  vm-name      Optional full Hermes agent virtual machine name.
+               If omitted or invalid, the script prompts for a selection.
+  command      Optional command to run inside the selected virtual machine.
+  args         Optional arguments passed to the command unchanged.
+
+Options:
+  --help       Show this help message and exit."
+}
+
+load_shared_config() {
+  local root_path="$1"
+
+  load_required_config "$root_path" 'configs/shared/multipass/multipass-shared.conf'
+  require_config_value 'VM_GUEST_MOUNT_PATH'
+  require_config_value 'VM_EXEC_READY_MAX_ATTEMPTS'
+  require_numeric_config_value 'VM_EXEC_READY_MAX_ATTEMPTS'
+  require_config_value 'VM_EXEC_READY_SLEEP_SECONDS'
+  require_numeric_config_value 'VM_EXEC_READY_SLEEP_SECONDS'
+}
+
+require_command() {
+  local command_name="$1"
+
+  command -v "$command_name" >/dev/null 2>&1 || fail "Required command is missing: $command_name"
+}
+
+probe_vm_exec_ready() {
+  local vm_name="$1"
+  local stderr_file
+  local status
+
+  stderr_file="$(mktemp)"
+  set +e
+  multipass exec "$vm_name" -- true 2>"$stderr_file"
+  status=$?
+  set -e
+  rm -f "$stderr_file"
+  return "$status"
+}
+
+wait_for_vm_exec_ready() {
+  local vm_name="$1"
+  local attempt=1
+
+  while (( attempt <= VM_EXEC_READY_MAX_ATTEMPTS )); do
+    if probe_vm_exec_ready "$vm_name"; then
+      print_green "Virtual machine is exec-ready: $vm_name"
+      return 0
+    fi
+
+    print_amber "Waiting for virtual machine exec readiness: $vm_name | attempt $attempt/$VM_EXEC_READY_MAX_ATTEMPTS"
+    if (( attempt < VM_EXEC_READY_MAX_ATTEMPTS )); then
+      sleep "$VM_EXEC_READY_SLEEP_SECONDS"
+    fi
+    attempt=$((attempt + 1))
+  done
+
+  fail "Virtual machine did not become exec-ready: $vm_name"
+}
+
+matching_vm_record() {
+  local vm_name="$1"
+  local record
+  local name_field
+
+  for record in "${VM_RECORDS[@]}"; do
+    name_field="${record#*|}"
+    name_field="${name_field#*|}"
+    name_field="${name_field%%|*}"
+    if [[ "$name_field" == "$vm_name" ]]; then
+      printf '%s\n' "$record"
+      return 0
+    fi
+  done
+
+  return 1
+}
+
+load_virtual_machine_records() {
+  local records_file
+  local line
+  local name_field
+  local state_field
+  local workspace_name
+  local timestamp_token
+  local sorted_line
+
+  records_file="$(mktemp)"
+  if multipass list --format csv > "$records_file"; then
+    :
+  else
+    rm -f "$records_file"
+    fail 'Unable to list Multipass virtual machines.'
+  fi
+
+  VM_RECORDS=()
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" ]] || continue
+    [[ "$line" == Name,* ]] && continue
+    IFS=',' read -r name_field state_field _rest <<EOF
+$line
+EOF
+    if [[ "$name_field" =~ ^hermes-agent-[0-9]+-[0-9]+-[0-9]+-([0-9]{8})-([0-9]{6})-(.+)$ ]]; then
+      workspace_name="${BASH_REMATCH[3]}"
+      timestamp_token="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+      VM_RECORDS+=("$workspace_name|$timestamp_token|$name_field|$state_field")
+    fi
+  done < "$records_file"
+  rm -f "$records_file"
+
+  [[ ${#VM_RECORDS[@]} -gt 0 ]] || fail 'No Hermes agent virtual machines were found.'
+
+  records_file="$(mktemp)"
+  for sorted_line in "${VM_RECORDS[@]}"; do
+    printf '%s\n' "$sorted_line" >> "$records_file"
+  done
+
+  VM_RECORDS=()
+  while IFS= read -r sorted_line || [[ -n "$sorted_line" ]]; do
+    [[ -n "$sorted_line" ]] || continue
+    VM_RECORDS+=("$sorted_line")
+  done < <(sort -t '|' -k1,1 -k2,2r "$records_file")
+  rm -f "$records_file"
+}
+
+print_virtual_machine_options() {
+  local current_workspace=''
+  local record
+  local workspace_name
+  local vm_name
+  local vm_state
+  local index=1
+
+  printf 'Available Hermes agent virtual machines\n\n'
+  for record in "${VM_RECORDS[@]}"; do
+    workspace_name="${record%%|*}"
+    vm_name="${record#*|}"
+    vm_name="${vm_name#*|}"
+    vm_state="${vm_name#*|}"
+    vm_name="${vm_name%%|*}"
+    if [[ "$workspace_name" != "$current_workspace" ]]; then
+      [[ -n "$current_workspace" ]] && printf '\n'
+      printf '%s\n' "$workspace_name"
+      current_workspace="$workspace_name"
+    fi
+    printf '%s. %s | %s\n' "$index" "$vm_name" "$vm_state"
+    index=$((index + 1))
+  done
+  printf '\n'
+}
+
+select_virtual_machine_interactively() {
+  local selection
+  local selected_index
+  local selected_record
+
+  SELECTED_VM_NAME=''
+
+  while true; do
+    print_virtual_machine_options
+    printf 'Select a virtual machine, or q to quit: '
+
+    if ! IFS= read -r selection; then
+      print_amber 'WARNING: No selection received. Exiting.'
+      return 1
+    fi
+
+    if [[ "$selection" == 'q' ]]; then
+      return 1
+    fi
+
+    if [[ "$selection" =~ ^[0-9]+$ ]]; then
+      selected_index=$((selection - 1))
+      if (( selected_index >= 0 && selected_index < ${#VM_RECORDS[@]} )); then
+        selected_record="${VM_RECORDS[$selected_index]}"
+        SELECTED_VM_NAME="${selected_record#*|}"
+        SELECTED_VM_NAME="${SELECTED_VM_NAME#*|}"
+        SELECTED_VM_NAME="${SELECTED_VM_NAME%%|*}"
+        return 0
+      fi
+    fi
+
+    print_red 'ERROR: Invalid selection.'
+  done
+}
+
+virtual_machine_exists() {
+  local vm_name="$1"
+
+  matching_vm_record "$vm_name" >/dev/null 2>&1
+}
+
+virtual_machine_state() {
+  local vm_name="$1"
+  local record
+
+  record="$(matching_vm_record "$vm_name")" || fail "Unknown Hermes agent virtual machine: $vm_name"
+  record="${record#*|}"
+  record="${record#*|}"
+  printf '%s\n' "${record##*|}"
+}
+
+validate_virtual_machine_mount_target() {
+  local vm_name="$1"
+  local info_file
+  local mount_target
+
+  info_file="$(mktemp)"
+  if multipass info "$vm_name" > "$info_file" 2>&1; then
+    :
+  else
+    rm -f "$info_file"
+    fail "Unable to inspect virtual machine: $vm_name"
+  fi
+
+  mount_target="$(grep ' => ' "$info_file" | sed -E 's/^.* => //' | sed -n '1p')"
+  rm -f "$info_file"
+
+  [[ -n "$mount_target" ]] || fail "Unable to resolve virtual machine mount target: $vm_name"
+  [[ "$mount_target" == "$VM_GUEST_MOUNT_PATH" ]] || fail "Unsupported virtual machine mount target for $vm_name: $mount_target"
+}
+
+ensure_virtual_machine_running() {
+  local vm_name="$1"
+  local vm_state="$2"
+
+  case "$vm_state" in
+    Running)
+      return 0
+      ;;
+    Stopped|Suspended)
+      print_amber "Starting virtual machine: $vm_name"
+      multipass start "$vm_name"
+      ;;
+    *)
+      fail "Unsupported virtual machine state: $vm_state"
+      ;;
+  esac
+}
+
+command_text_from_args() {
+  local argument
+  local command_text='exec'
+
+  for argument in "$@"; do
+    command_text="$command_text $(shell_quote "$argument")"
+  done
+
+  printf '%s\n' "$command_text"
+}
+
+open_shell_or_run_command() {
+  local vm_name="$1"
+  shift
+  local command_text
+
+  if [[ $# -eq 0 ]]; then
+    command_text='# open_default_nushell
+if command -v nu >/dev/null 2>&1; then
+  exec nu
+elif [[ -x "/home/linuxbrew/.linuxbrew/bin/brew" ]]; then
+  eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+  command -v nu >/dev/null 2>&1 || exit 1
+  exec nu
+else
+  exit 1
+fi'
+  else
+    command_text="$(command_text_from_args "$@")"
+  fi
+
+  if ! multipass exec "$vm_name" -- bash -lc "$command_text"; then
+    if [[ $# -eq 0 ]]; then
+      fail "Nushell is not available in $vm_name"
+    fi
+    return 1
+  fi
+}
+
+main() {
+  local root_path
+  local first_arg=''
+  local vm_name=''
+  local vm_state=''
+  local -a command_parts=()
+
+  if [[ "${1-}" == '--help' && $# -eq 1 ]]; then
+    show_usage
+  fi
+
+  root_path="$(repo_root_from_script_path "$SCRIPT_PATH")"
+  load_shared_config "$root_path"
+  require_command multipass
+  load_virtual_machine_records
+
+  if [[ $# -gt 0 ]]; then
+    first_arg="$1"
+    shift
+    if virtual_machine_exists "$first_arg"; then
+      vm_name="$first_arg"
+      command_parts=("$@")
+    else
+      command_parts=("$first_arg" "$@")
+    fi
+  fi
+
+  if [[ -z "$vm_name" ]]; then
+    if ! select_virtual_machine_interactively; then
+      return 0
+    fi
+    vm_name="$SELECTED_VM_NAME"
+  fi
+
+  vm_state="$(virtual_machine_state "$vm_name")"
+  ensure_virtual_machine_running "$vm_name" "$vm_state"
+  wait_for_vm_exec_ready "$vm_name"
+  validate_virtual_machine_mount_target "$vm_name"
+  if (( ${#command_parts[@]} > 0 )); then
+    open_shell_or_run_command "$vm_name" "${command_parts[@]}"
+  else
+    open_shell_or_run_command "$vm_name"
+  fi
+}
+
+main "$@"

@@ -306,11 +306,13 @@ test_starts_stopped_vm_and_opens_browser_then_cli_on_macos() {
     fail 'hermes-agent-vm-run should start a stopped VM and open the dashboard/browser/CLI on macOS'
   fi
 
+  assert_contains "$output_file" $'ezirius\n1. hermes-agent-0-11-0-20260430-165606-ezirius | Running\n2. hermes-agent-0-11-0-20260430-110508-ezirius | Stopped\n\nnala\n3. hermes-agent-0-11-0-20260430-115951-nala | Running' 'lists workspaces alphabetically and VMs newest-to-oldest within each workspace'
   assert_contains "$temp_dir/state/multipass.log" "start $vm_name" 'starts a stopped VM before checking services'
   assert_contains "$temp_dir/state/actions.log" 'start-gateway-run' 'starts the Hermes gateway in manual mode when no service is installed'
   assert_contains "$temp_dir/state/actions.log" '--port 19119' 'starts the dashboard on the ezirius derived port'
   assert_contains "$temp_dir/state/browser.log" 'http://192.0.2.10:19119' 'opens the derived dashboard URL in the default browser on macOS'
   assert_contains "$temp_dir/state/actions.log" 'open-hermes-cli' 'opens the Hermes CLI on the VM every run'
+  assert_not_contains "$output_file" 'Traceback (most recent call last):' 'does not print Python traceback noise while the dashboard health check retries during startup'
 }
 
 test_skips_dashboard_restart_and_still_opens_browser_when_dashboard_is_running_on_linux() {

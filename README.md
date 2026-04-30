@@ -38,10 +38,12 @@ The current active implementation surface is:
 - `scripts/shared/multipass/hermes-agent-vm-install`
 - `scripts/shared/multipass/hermes-agent-vm-bootstrap`
 - `scripts/shared/multipass/hermes-agent-vm-run`
+- `scripts/shared/multipass/hermes-agent-vm-shell`
 - `tests/shared/multipass/test-hermes-agent-vm-create.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-install.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-run.sh`
+- `tests/shared/multipass/test-hermes-agent-vm-shell.sh`
 - `AGENTS.md`
 - `README.md`
 
@@ -191,7 +193,7 @@ Behavior:
 2. Requires `configs/shared/multipass/multipass-shared.conf`.
 3. Accepts either an explicit full VM name or no VM name.
 4. When no VM name is passed, lists only matching Hermes agent virtual machines.
-5. Groups the list by workspace and sorts newest to oldest within each group.
+5. Groups the list by workspace in alphabetical order and sorts newest to oldest within each workspace.
 6. Uses one global numeric selection map and shows `|`-separated state labels.
 7. Checks the latest Hermes Agent release best-effort and warns when the pinned version is stale.
 8. Continues even when the Hermes release lookup fails or cannot be parsed.
@@ -233,18 +235,52 @@ Behavior:
 2. Requires `configs/shared/multipass/multipass-shared.conf`.
 3. Accepts either an explicit full VM name or no VM name.
 4. When no VM name is passed, lists only matching Hermes agent virtual machines.
-5. Starts a selected stopped or suspended VM automatically.
-6. Waits for `multipass exec` readiness with bounded retries.
-7. Validates that the selected VM uses the configured Hermes mount target.
-8. Checks the gateway with `hermes gateway status`, parses the real gateway state from the status output, and starts it when needed.
-9. Derives the dashboard port from the official base port `9119` plus the configured workspace offset.
-10. Uses port `19119` for `ezirius` and `29119` for `nala`.
-11. Verifies that Hermes dashboard support is available before attempting to start the dashboard.
-12. Treats the dashboard as running only when the Hermes dashboard HTTP status endpoint responds on the derived port.
-13. Tracks the background dashboard process with a PID file and waits for an already-starting dashboard before deciding to restart it.
-14. Fails with the real dashboard startup error when the dashboard process exits or the HTTP status endpoint never becomes ready.
-15. Opens the dashboard in the default browser on every successful run once the dashboard is healthy.
-16. Opens a fresh Hermes CLI session on the VM every time the workflow runs.
+5. Groups the list by workspace in alphabetical order and sorts newest to oldest within each workspace.
+6. Starts a selected stopped or suspended VM automatically.
+7. Waits for `multipass exec` readiness with bounded retries.
+8. Validates that the selected VM uses the configured Hermes mount target.
+9. Checks the gateway with `hermes gateway status`, parses the real gateway state from the status output, and starts it when needed.
+10. Derives the dashboard port from the official base port `9119` plus the configured workspace offset.
+11. Uses port `19119` for `ezirius` and `29119` for `nala`.
+12. Uses `hermes gateway start` only when a real gateway service is installed; otherwise it falls back to background `hermes gateway run`.
+13. Verifies that Hermes dashboard support is available before attempting to start the dashboard.
+14. Treats the dashboard as running only when the Hermes dashboard HTTP status endpoint responds on the derived port.
+15. Tracks the background dashboard process with a PID file and waits for an already-starting dashboard before deciding to restart it.
+16. Fails with the real dashboard startup error when the dashboard process exits or the HTTP status endpoint never becomes ready.
+17. Prints the dashboard URL and opens it in the default browser on every successful run once the dashboard is healthy.
+18. Opens a fresh Hermes CLI session on the VM every time the workflow runs.
+
+## `scripts/shared/multipass/hermes-agent-vm-shell`
+
+This script opens Nushell or runs one explicit command inside one Hermes agent virtual machine.
+
+Usage:
+
+```text
+Usage: hermes-agent-vm-shell [vm-name] [command] [args...]
+```
+
+Supported forms:
+
+- `hermes-agent-vm-shell`
+- `hermes-agent-vm-shell <full-vm-name>`
+- `hermes-agent-vm-shell <full-vm-name> <command> [args...]`
+- `hermes-agent-vm-shell <command> [args...]` when the first argument is not a valid VM name
+- `hermes-agent-vm-shell --help`
+
+Behavior:
+
+1. Detects the repo root from the script location.
+2. Requires `configs/shared/multipass/multipass-shared.conf`.
+3. Accepts either no arguments, a VM name, or a command with optional arguments.
+4. Treats the first argument as the VM name only when it matches a known Hermes agent virtual machine.
+5. When the first argument is not a valid VM name, treats it as the command and prompts for VM selection.
+6. Groups the list by workspace in alphabetical order and sorts newest to oldest within each workspace.
+7. Starts a selected stopped or suspended VM automatically.
+8. Waits for `multipass exec` readiness with bounded retries.
+9. Validates that the selected VM uses the configured Hermes mount target.
+10. Opens `nu` interactively when no command is provided, falling back to Brew shellenv when Nushell is installed but not already on `PATH`.
+11. Runs one explicit command plus all remaining arguments inside the selected VM when a command is provided.
 
 Selection output shape:
 
@@ -283,6 +319,7 @@ The active workflows are covered by:
 - `tests/shared/multipass/test-hermes-agent-vm-install.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-run.sh`
+- `tests/shared/multipass/test-hermes-agent-vm-shell.sh`
 
 Run them with:
 
@@ -291,6 +328,7 @@ bash tests/shared/multipass/test-hermes-agent-vm-create.sh
 bash tests/shared/multipass/test-hermes-agent-vm-install.sh
 bash tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh
 bash tests/shared/multipass/test-hermes-agent-vm-run.sh
+bash tests/shared/multipass/test-hermes-agent-vm-shell.sh
 ```
 
 All active tests are fake-repo characterization tests with stubbed system commands.

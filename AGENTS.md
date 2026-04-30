@@ -40,10 +40,12 @@ The current active implementation surface is:
 - `scripts/shared/multipass/hermes-agent-vm-create`
 - `scripts/shared/multipass/hermes-agent-vm-install`
 - `scripts/shared/multipass/hermes-agent-vm-run`
+- `scripts/shared/multipass/hermes-agent-vm-shell`
 - `tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-create.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-install.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-run.sh`
+- `tests/shared/multipass/test-hermes-agent-vm-shell.sh`
 
 Keep rules, documentation, and behavior aligned with these files.
 
@@ -110,7 +112,7 @@ This script currently:
 3. accepts either no arguments, one full VM name argument, or `--help`
 4. rejects `-h`, unknown flags, and extra positional arguments
 5. discovers only Hermes agent virtual machines from `multipass list --format csv`
-6. groups discovered VMs by workspace suffix in the VM name
+6. groups discovered VMs by workspace suffix in the VM name in workspace alphabetical order
 7. sorts virtual machines newest to oldest within each workspace
 8. shows global numeric selection with `|`-separated state labels
 9. checks the latest Hermes Agent release best-effort and warns when the pinned version is stale
@@ -157,20 +159,37 @@ This script currently:
 3. accepts either no arguments, one full VM name argument, or `--help`
 4. rejects `-h`, unknown flags, and extra positional arguments
 5. discovers only Hermes agent virtual machines from `multipass list --format csv`
-6. groups discovered VMs by workspace suffix in the VM name
+6. groups discovered VMs by workspace suffix in the VM name in workspace alphabetical order
 7. shows global numeric selection with `|`-separated state labels
 8. starts a selected stopped or suspended VM automatically
 9. waits for exec readiness with bounded retries and per-attempt output
 10. validates that the selected VM mount target matches `VM_GUEST_MOUNT_PATH`
 11. checks the Hermes gateway with `hermes gateway status` and parses the real gateway state from the status output
-12. starts the Hermes gateway when it is not already running
+12. uses `hermes gateway start` only when a real gateway service is installed; otherwise it falls back to background `hermes gateway run`
 13. derives the dashboard port from the base port plus the configured workspace offset
 14. verifies that Hermes dashboard support is available before attempting to start the dashboard
 15. treats the dashboard as running only when the Hermes dashboard HTTP status endpoint responds on the derived port
 16. tracks the background dashboard process with a PID file and waits for an already-starting dashboard before deciding to restart it
 17. fails with the real dashboard startup error when the dashboard process exits or the HTTP status endpoint never becomes ready
-18. opens the dashboard in the default browser on every successful run once the dashboard is healthy
+18. prints the dashboard URL and opens it in the default browser on every successful run once the dashboard is healthy
 19. opens a fresh Hermes CLI session on the VM every time the workflow runs
+
+### `scripts/shared/multipass/hermes-agent-vm-shell`
+
+This script currently:
+
+1. detects repo root from the script path
+2. requires `configs/shared/multipass/multipass-shared.conf`
+3. accepts either no arguments, a full VM name argument, or a command with optional arguments
+4. treats the first argument as the VM name only when it matches a known Hermes agent virtual machine
+5. treats an invalid first VM argument as the command and then prompts for VM selection
+6. groups discovered VMs by workspace suffix in the VM name in workspace alphabetical order
+7. sorts virtual machines newest to oldest within each workspace
+8. starts a selected stopped or suspended VM automatically
+9. waits for exec readiness with bounded retries and per-attempt output
+10. validates that the selected VM mount target matches `VM_GUEST_MOUNT_PATH`
+11. opens `nu` when no command is provided, falling back to Brew shellenv when Nushell is installed but not already on `PATH`
+12. runs one explicit command plus all remaining arguments inside the selected VM when a command is provided
 
 ## Shared Config Rules
 
@@ -242,6 +261,7 @@ For interactive selection prompts, keep the contract simple:
 - Keep `tests/shared/multipass/test-hermes-agent-vm-create.sh` green.
 - Keep `tests/shared/multipass/test-hermes-agent-vm-install.sh` green.
 - Keep `tests/shared/multipass/test-hermes-agent-vm-run.sh` green.
+- Keep `tests/shared/multipass/test-hermes-agent-vm-shell.sh` green.
 - Prefer fake repo tests with stubbed system commands for shared script behavior.
 - Cover interactive selection behavior, invalid input retries, EOF handling, and
   final command construction.
