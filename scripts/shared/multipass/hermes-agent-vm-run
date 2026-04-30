@@ -12,6 +12,8 @@ VM_NAMES=()
 VM_STATES=()
 VM_IPS=()
 SELECTED_VM_NAME=''
+GATEWAY_STATUS_OUTPUT=''
+
 
 show_usage() {
   show_help "Usage: $(basename "$0") [vm-name]
@@ -313,22 +315,39 @@ workspace_dashboard_port() {
 
 gateway_is_running() {
   local vm_name="$1"
+  local status_output=''
 
-  run_vm_bash "$vm_name" "# check_gateway_status
+  if ! status_output="$(run_vm_bash "$vm_name" "# check_gateway_status
 if command -v hermes >/dev/null 2>&1; then
-  hermes gateway status >/dev/null 2>&1
+  hermes gateway status 2>&1 || true
 elif [[ -x \"\$HOME/.local/bin/hermes\" ]]; then
-  \"\$HOME/.local/bin/hermes\" gateway status >/dev/null 2>&1
+  \"\$HOME/.local/bin/hermes\" gateway status 2>&1 || true
 else
   exit 1
-fi"
+fi")"; then
+    return 1
+  fi
+
+  GATEWAY_STATUS_OUTPUT="$status_output"
+  [[ "$status_output" == *'✗ Gateway is not running'* ]] && return 1
+  [[ "$status_output" == *'✓ Gateway is running'* ]]
+}
+
+gateway_service_is_installed() {
+  local vm_name="$1"
+
+  run_vm_bash "$vm_name" "# check_gateway_service_install
+if [[ -f \"\$HOME/.config/systemd/user/hermes-gateway.service\" || -f /etc/systemd/system/hermes-gateway.service ]]; then
+  exit 0
+fi
+exit 1"
 }
 
 start_gateway() {
   local vm_name="$1"
 
   printf 'Starting gateway in %s\n' "$vm_name"
-  if run_vm_bash "$vm_name" "# start_gateway_service
+  if gateway_service_is_installed "$vm_name" && run_vm_bash "$vm_name" "# start_gateway_service
 if command -v hermes >/dev/null 2>&1; then
   hermes gateway start >/dev/null 2>&1
 else
@@ -339,9 +358,9 @@ fi"; then
 
   run_vm_bash "$vm_name" "# start_gateway_run
 if command -v hermes >/dev/null 2>&1; then
-  nohup hermes gateway run >/dev/null 2>&1 < /dev/null &
+  nohup hermes gateway run > \"$HERMES_HOME_DIR/logs/gateway-run.log\" 2>&1 < /dev/null &
 else
-  nohup \"\$HOME/.local/bin/hermes\" gateway run >/dev/null 2>&1 < /dev/null &
+  nohup \"\$HOME/.local/bin/hermes\" gateway run > \"$HERMES_HOME_DIR/logs/gateway-run.log\" 2>&1 < /dev/null &
 fi"
 }
 
@@ -363,22 +382,76 @@ dashboard_is_running() {
   local quoted_port
 
   quoted_port="$(shell_quote "$dashboard_port")"
-  run_vm_bash "$vm_name" "# check_dashboard_port
-python3 -c 'import socket, sys; s = socket.socket(); s.settimeout(1); rc = s.connect_ex((\"127.0.0.1\", int(sys.argv[1]))); s.close(); raise SystemExit(0 if rc == 0 else 1)' $quoted_port"
+  run_vm_bash "$vm_name" "# check_dashboard_health
+python3 -c 'import json, sys, urllib.request; port = int(sys.argv[1]); response = urllib.request.urlopen(\"http://127.0.0.1:%d/api/status\" % port, timeout=1); data = json.load(response); raise SystemExit(0 if isinstance(data, dict) else 1)' $quoted_port"
+}
+
+dashboard_is_supported() {
+  local vm_name="$1"
+
+  run_vm_bash "$vm_name" "# check_dashboard_command
+if command -v hermes >/dev/null 2>&1; then
+  hermes dashboard --help >/dev/null 2>&1
+elif [[ -x \"\$HOME/.local/bin/hermes\" ]]; then
+  \"\$HOME/.local/bin/hermes\" dashboard --help >/dev/null 2>&1
+else
+  exit 1
+fi"
+}
+
+dashboard_log_path() {
+  printf '%s\n' "$HERMES_HOME_DIR/logs/dashboard-run.log"
+}
+
+dashboard_pid_path() {
+  printf '%s\n' "$HERMES_HOME_DIR/logs/dashboard-run.pid"
 }
 
 start_dashboard() {
   local vm_name="$1"
   local dashboard_port="$2"
   local quoted_port
+  local quoted_log_path
+  local quoted_pid_path
+  local dashboard_error
 
   quoted_port="$(shell_quote "$dashboard_port")"
+  quoted_log_path="$(shell_quote "$(dashboard_log_path)")"
+  quoted_pid_path="$(shell_quote "$(dashboard_pid_path)")"
   printf 'Starting dashboard in %s on port %s\n' "$vm_name" "$dashboard_port"
-  run_vm_bash "$vm_name" "# start_dashboard
+  if ! dashboard_error="$(run_vm_bash "$vm_name" "# start_dashboard
+mkdir -p \"$HERMES_HOME_DIR/logs\"
+rm -f $quoted_log_path $quoted_pid_path
 if command -v hermes >/dev/null 2>&1; then
-  nohup hermes dashboard --host 0.0.0.0 --port $quoted_port --no-open --insecure >/dev/null 2>&1 < /dev/null &
+  nohup hermes dashboard --host 0.0.0.0 --port $quoted_port --no-open --insecure > $quoted_log_path 2>&1 < /dev/null &
 else
-  nohup \"\$HOME/.local/bin/hermes\" dashboard --host 0.0.0.0 --port $quoted_port --no-open --insecure >/dev/null 2>&1 < /dev/null &
+  nohup \"\$HOME/.local/bin/hermes\" dashboard --host 0.0.0.0 --port $quoted_port --no-open --insecure > $quoted_log_path 2>&1 < /dev/null &
+fi
+printf '%s\n' \"\$!\" > $quoted_pid_path")"; then
+    fail "Failed to start Hermes dashboard in $vm_name: ${dashboard_error:-unknown error}"
+  fi
+}
+
+dashboard_process_is_running() {
+  local vm_name="$1"
+  local quoted_pid_path
+
+  quoted_pid_path="$(shell_quote "$(dashboard_pid_path)")"
+  run_vm_bash "$vm_name" "# check_dashboard_pid
+if [[ ! -f $quoted_pid_path ]]; then
+  exit 1
+fi
+kill -0 \"\$(cat $quoted_pid_path)\" >/dev/null 2>&1"
+}
+
+read_dashboard_log() {
+  local vm_name="$1"
+  local quoted_log_path
+
+  quoted_log_path="$(shell_quote "$(dashboard_log_path)")"
+  run_vm_bash "$vm_name" "# read_dashboard_log
+if [[ -f $quoted_log_path ]]; then
+  cat $quoted_log_path
 fi"
 }
 
@@ -386,19 +459,22 @@ wait_for_dashboard_ready() {
   local vm_name="$1"
   local dashboard_port="$2"
   local attempt=1
+  local max_attempts
 
-  while (( attempt <= VM_EXEC_READY_MAX_ATTEMPTS )); do
+  max_attempts=$((VM_EXEC_READY_MAX_ATTEMPTS * 4))
+
+  while (( attempt <= max_attempts )); do
     if dashboard_is_running "$vm_name" "$dashboard_port"; then
       return 0
     fi
 
-    if (( attempt < VM_EXEC_READY_MAX_ATTEMPTS )); then
+    if (( attempt < max_attempts )); then
       sleep "$VM_EXEC_READY_SLEEP_SECONDS"
     fi
     attempt=$((attempt + 1))
   done
 
-  fail "Dashboard did not become ready in $vm_name on port $dashboard_port"
+  return 1
 }
 
 open_default_browser() {
@@ -420,23 +496,50 @@ open_default_browser() {
 
 ensure_dashboard_running() {
   local vm_name="$1"
-  local workspace_name="$2"
-  local dashboard_port="$3"
-  local vm_ip="$4"
+  local dashboard_port="$2"
+  local vm_ip="$3"
   local dashboard_url
+  local dashboard_started='false'
+
+  dashboard_url="http://$vm_ip:$dashboard_port"
 
   printf 'Checking dashboard in %s\n' "$vm_name"
   if dashboard_is_running "$vm_name" "$dashboard_port"; then
     printf 'Skipping dashboard in %s: already running\n' "$vm_name"
-    return 1
+  else
+    if ! dashboard_is_supported "$vm_name"; then
+      fail "Hermes dashboard support is missing in $vm_name. Re-run the Hermes installer with dashboard dependencies."
+    fi
+
+    if dashboard_process_is_running "$vm_name"; then
+      if wait_for_dashboard_ready "$vm_name" "$dashboard_port"; then
+        printf 'Skipping dashboard in %s: already running\n' "$vm_name"
+      else
+        dashboard_url="$(read_dashboard_log "$vm_name")"
+        if [[ -n "$dashboard_url" ]]; then
+          fail "Failed to start Hermes dashboard in $vm_name: $dashboard_url"
+        fi
+        fail "Dashboard did not become ready in $vm_name on port $dashboard_port"
+      fi
+    else
+      start_dashboard "$vm_name" "$dashboard_port"
+      if ! wait_for_dashboard_ready "$vm_name" "$dashboard_port" || ! dashboard_is_running "$vm_name" "$dashboard_port"; then
+        dashboard_url="$(read_dashboard_log "$vm_name")"
+        if [[ -n "$dashboard_url" ]]; then
+          fail "Failed to start Hermes dashboard in $vm_name: $dashboard_url"
+        fi
+        fail "Dashboard did not become ready in $vm_name on port $dashboard_port"
+      fi
+      dashboard_started='true'
+    fi
   fi
 
-  start_dashboard "$vm_name" "$dashboard_port"
-  wait_for_dashboard_ready "$vm_name" "$dashboard_port"
-  dashboard_url="http://$vm_ip:$dashboard_port"
+  if [[ "$dashboard_started" == 'true' ]]; then
+    printf 'Started dashboard in %s on port %s\n' "$vm_name" "$dashboard_port"
+  fi
+  printf 'Dashboard URL: %s\n' "$dashboard_url"
   printf 'Opening dashboard in default browser: %s\n' "$dashboard_url"
   open_default_browser "$dashboard_url"
-  return 0
 }
 
 open_hermes_cli() {
@@ -465,7 +568,7 @@ main() {
   fi
 
   if [[ $# -gt 1 || "${1-}" == -* ]]; then
-    fail 'hermes-agent-run takes either no arguments, one virtual machine name argument, or --help.'
+    fail 'hermes-agent-vm-run takes either no arguments, one virtual machine name argument, or --help.'
   fi
 
   root_path="$(repo_root_from_script_path "$SCRIPT_PATH")"
@@ -494,7 +597,7 @@ main() {
   vm_ip="$(virtual_machine_ip "$vm_name")"
 
   ensure_gateway_running "$vm_name"
-  ensure_dashboard_running "$vm_name" "$workspace_name" "$dashboard_port" "$vm_ip" || true
+  ensure_dashboard_running "$vm_name" "$dashboard_port" "$vm_ip"
   open_hermes_cli "$vm_name"
 }
 

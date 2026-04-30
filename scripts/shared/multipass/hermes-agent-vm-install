@@ -383,6 +383,9 @@ ensure_persisted_hermes_layout() {
     if persisted_hermes_file_link_is_correct "$vm_name" "$item_name"; then
       :
     else
+      if persisted_hermes_file_is_post_install_repairable "$item_name" && persisted_hermes_file_was_overwritten "$vm_name" "$item_name"; then
+        continue
+      fi
       if persisted_hermes_path_exists "$vm_name" "$item_name"; then
         fail "Unexpected persisted Hermes path in $vm_name: $HERMES_HOME_DIR/$item_name"
       fi
@@ -412,6 +415,18 @@ persisted_hermes_file_was_overwritten() {
 [[ -f $quoted_item_path && ! -L $quoted_item_path ]]"
 }
 
+persisted_hermes_file_is_post_install_repairable() {
+  local item_name="$1"
+
+  case "$item_name" in
+    .env|auth.json|config.yaml)
+      return 0
+      ;;
+  esac
+
+  return 1
+}
+
 repair_overwritten_persisted_hermes_file() {
   local vm_name="$1"
   local item_name="$2"
@@ -428,13 +443,21 @@ ln -s $quoted_persist_path $quoted_item_path"
 repair_overwritten_hermes_files_after_install() {
   local vm_name="$1"
   local item_name
+  local repaired_any='false'
+
+  printf 'Checking persisted Hermes files in %s\n' "$vm_name"
 
   for item_name in .env auth.json config.yaml; do
     if persisted_hermes_file_was_overwritten "$vm_name" "$item_name"; then
       print_amber "Restoring persisted Hermes file link in $vm_name: $item_name"
       repair_overwritten_persisted_hermes_file "$vm_name" "$item_name"
+      repaired_any='true'
     fi
   done
+
+  if [[ "$repaired_any" == 'false' ]]; then
+    printf 'Skipping persisted Hermes files in %s: already correct\n' "$vm_name"
+  fi
 }
 
 package_is_installed() {
@@ -444,7 +467,7 @@ package_is_installed() {
 
   quoted_package="$(shell_quote "$package_name")"
   run_vm_bash "$vm_name" "# check_apt_package
-dpkg-query -W -f='\${Status}' -- $quoted_package >/dev/null 2>&1"
+[[ \"\$(dpkg-query -W -f='\${Status}' -- $quoted_package 2>/dev/null || true)\" == 'install ok installed' ]]"
 }
 
 install_missing_apt_packages() {
@@ -468,8 +491,12 @@ brew_is_installed() {
   local vm_name="$1"
 
   run_vm_bash "$vm_name" "# check_brew_command
-command -v brew >/dev/null 2>&1 || exit 1
-brew --version >/dev/null 2>&1"
+if command -v brew >/dev/null 2>&1; then
+  brew --version >/dev/null 2>&1
+else
+  eval \"\$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)\"
+  brew --version >/dev/null 2>&1
+fi"
 }
 
 install_homebrew() {
@@ -502,13 +529,6 @@ brew_package_is_installed() {
   local quoted_package
 
   quoted_package="$(shell_quote "$package_name")"
-  if [[ "$package_name" == 'nushell' ]]; then
-    run_vm_bash "$vm_name" "# check_brew_package
-command -v nu >/dev/null 2>&1 || exit 1
-nu --version >/dev/null 2>&1"
-    return $?
-  fi
-
   run_brew_command "$vm_name" 'check_brew_package' "list --versions $quoted_package >/dev/null 2>&1"
 }
 
@@ -544,6 +564,26 @@ hermes_installer_url() {
   esac
 }
 
+hermes_dashboard_is_supported() {
+  local vm_name="$1"
+
+  run_vm_bash "$vm_name" "# check_dashboard_command
+command -v hermes >/dev/null 2>&1 || exit 1
+hermes dashboard --help >/dev/null 2>&1"
+}
+
+ensure_hermes_dashboard_support() {
+  local vm_name="$1"
+
+  printf 'Checking Hermes dashboard support in %s\n' "$vm_name"
+  if hermes_dashboard_is_supported "$vm_name"; then
+    printf 'Skipping Hermes dashboard support in %s: available\n' "$vm_name"
+    return 0
+  fi
+
+  fail "Hermes dashboard support is missing in $vm_name. Re-run the Hermes installer with dashboard dependencies."
+}
+
 install_hermes() {
   local vm_name="$1"
   local quoted_install_url
@@ -564,6 +604,8 @@ install_missing_software() {
   local missing_apt_packages=()
   local brew_package_name
 
+  printf 'Checking apt prerequisites in %s\n' "$vm_name"
+
   for package_name in $VM_APT_PREREQUISITES; do
     if package_is_installed "$vm_name" "$package_name"; then
       :
@@ -573,30 +615,38 @@ install_missing_software() {
   done
   if [[ ${#missing_apt_packages[@]} -gt 0 ]]; then
     install_missing_apt_packages "$vm_name" "${missing_apt_packages[@]}"
+  else
+    printf 'Skipping apt prerequisites in %s: already installed\n' "$vm_name"
   fi
 
   if [[ -n "${VM_BREW_PACKAGES:-}" ]]; then
+    printf 'Checking Homebrew in %s\n' "$vm_name"
     if brew_is_installed "$vm_name"; then
-      :
+      printf 'Skipping Homebrew in %s: already installed\n' "$vm_name"
     else
       install_homebrew "$vm_name"
     fi
     for brew_package_name in $VM_BREW_PACKAGES; do
+      printf 'Checking Brew package in %s: %s\n' "$vm_name" "$brew_package_name"
       if brew_package_is_installed "$vm_name" "$brew_package_name"; then
-        :
+        printf 'Skipping Brew package in %s: %s already installed\n' "$vm_name" "$brew_package_name"
       else
         install_brew_package "$vm_name" "$brew_package_name"
       fi
     done
   fi
 
+  printf 'Checking Hermes Agent in %s\n' "$vm_name"
   if hermes_is_installed "$vm_name"; then
-    :
+    printf 'Skipping Hermes Agent in %s: already installed\n' "$vm_name"
   else
     warn_before_hermes_setup_cli_choice
     install_hermes "$vm_name"
-    repair_overwritten_hermes_files_after_install "$vm_name"
   fi
+
+  ensure_hermes_dashboard_support "$vm_name"
+
+  repair_overwritten_hermes_files_after_install "$vm_name"
 }
 
 ensure_hermes_persistence_layout() {

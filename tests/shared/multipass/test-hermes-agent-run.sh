@@ -7,7 +7,7 @@
 # - stopped VM auto-start and exec readiness checks
 # - gateway start when missing
 # - dashboard start on the derived workspace port when missing
-# - host default browser open only when dashboard was started by the script
+# - host default browser open on every successful run once the dashboard is healthy
 # - opening the Hermes CLI on the VM every time the run workflow completes
 # - documentation headers for the active run script and test file
 #
@@ -17,7 +17,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
-SCRIPT_SOURCE="$ROOT/scripts/shared/multipass/hermes-agent-run"
+SCRIPT_SOURCE="$ROOT/scripts/shared/multipass/hermes-agent-vm-run"
 
 fail() {
   printf 'FAIL: %s\n' "$1" >&2
@@ -66,9 +66,9 @@ make_fake_repo() {
     "$temp_dir/configs/shared/multipass" \
     "$temp_dir/libs/shared/shared" \
     "$temp_dir/fake-bin"
-  cp "$SCRIPT_SOURCE" "$temp_dir/scripts/shared/multipass/hermes-agent-run"
+  cp "$SCRIPT_SOURCE" "$temp_dir/scripts/shared/multipass/hermes-agent-vm-run"
   cp "$ROOT/libs/shared/shared/common.sh" "$temp_dir/libs/shared/shared/common.sh"
-  chmod +x "$temp_dir/scripts/shared/multipass/hermes-agent-run"
+  chmod +x "$temp_dir/scripts/shared/multipass/hermes-agent-vm-run"
 }
 
 write_command_stub() {
@@ -159,18 +159,52 @@ case "$1" in
     log_call "exec $vm_name -- bash -lc $command_text"
     case "$command_text" in
       '# check_gateway_status'*)
-        [[ -f "$STATE_DIR/gateway-running-$vm_name" ]]
+        if [[ -f "$STATE_DIR/gateway-running-$vm_name" ]]; then
+          printf '✓ Gateway is running (PID: 12345)\n  (Running manually, not as a system service)\n\nTo install as a service:\n  hermes gateway install\n  sudo hermes gateway install --system\n'
+        else
+          printf '✗ Gateway is not running\n\nTo start:\n  hermes gateway run      # Run in foreground\n  hermes gateway install  # Install as user service\n  sudo hermes gateway install --system  # Install as boot-time system service\n'
+        fi
+        ;;
+      '# check_gateway_service_install'*)
+        [[ -f "$STATE_DIR/gateway-service-installed-$vm_name" ]]
+        ;;
+      '# check_dashboard_command'*)
+        [[ -f "$STATE_DIR/dashboard-supported" ]]
         ;;
       '# start_gateway_service'*)
         : > "$STATE_DIR/gateway-running-$vm_name"
         printf 'start-gateway-service\n' >> "$STATE_DIR/actions.log"
         ;;
-      '# check_dashboard_port'*)
+      '# start_gateway_run'*)
+        : > "$STATE_DIR/gateway-running-$vm_name"
+        printf 'start-gateway-run\n' >> "$STATE_DIR/actions.log"
+        ;;
+      '# check_dashboard_health'*)
+        if [[ -f "$STATE_DIR/dashboard-health-failures-$vm_name" ]]; then
+          failures_remaining="$(<"$STATE_DIR/dashboard-health-failures-$vm_name")"
+          if (( failures_remaining > 0 )); then
+            printf '%s\n' "$((failures_remaining - 1))" > "$STATE_DIR/dashboard-health-failures-$vm_name"
+            exit 1
+          fi
+        fi
         [[ -f "$STATE_DIR/dashboard-running-$vm_name" ]]
         ;;
+      '# check_dashboard_pid'*)
+        [[ -f "$STATE_DIR/dashboard-pid-alive-$vm_name" ]]
+        ;;
       '# start_dashboard'*)
+        if [[ -f "$STATE_DIR/dashboard-start-error-$vm_name" ]]; then
+          cp "$STATE_DIR/dashboard-start-error-$vm_name" "$STATE_DIR/dashboard-log-$vm_name"
+          exit 0
+        fi
         : > "$STATE_DIR/dashboard-running-$vm_name"
+        : > "$STATE_DIR/dashboard-pid-alive-$vm_name"
         printf 'start-dashboard %s\n' "$command_text" >> "$STATE_DIR/actions.log"
+        ;;
+      '# read_dashboard_log'*)
+        if [[ -f "$STATE_DIR/dashboard-log-$vm_name" ]]; then
+          cat "$STATE_DIR/dashboard-log-$vm_name"
+        fi
         ;;
       '# open_hermes_cli'*)
         printf 'open-hermes-cli\n' >> "$STATE_DIR/actions.log"
@@ -236,7 +270,7 @@ run_in_fake_repo() {
   TEST_STATE_DIR="$temp_dir/state" \
   TEST_BROWSER_LOG="$temp_dir/state/browser.log" \
   PATH="$temp_dir/fake-bin:/usr/bin:/bin:/usr/sbin:/sbin" \
-  "$temp_dir/scripts/shared/multipass/hermes-agent-run" "$@" > "$output_file" 2>&1
+  "$temp_dir/scripts/shared/multipass/hermes-agent-vm-run" "$@" > "$output_file" 2>&1
 }
 
 setup_vm_state() {
@@ -251,6 +285,7 @@ setup_vm_state() {
   printf '%s\n' "$vm_ip" > "$temp_dir/state/vm-ip-$vm_name"
   : > "$temp_dir/state/exec-ready-$vm_name"
   : > "$temp_dir/state/browser.log"
+  : > "$temp_dir/state/dashboard-supported"
 }
 
 test_starts_stopped_vm_and_opens_browser_then_cli_on_macos() {
@@ -268,17 +303,17 @@ test_starts_stopped_vm_and_opens_browser_then_cli_on_macos() {
 
   if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
     cat "$output_file" >&2
-    fail 'hermes-agent-run should start a stopped VM and open the dashboard/browser/CLI on macOS'
+    fail 'hermes-agent-vm-run should start a stopped VM and open the dashboard/browser/CLI on macOS'
   fi
 
   assert_contains "$temp_dir/state/multipass.log" "start $vm_name" 'starts a stopped VM before checking services'
-  assert_contains "$temp_dir/state/actions.log" 'start-gateway-service' 'starts the Hermes gateway when it is not already running'
+  assert_contains "$temp_dir/state/actions.log" 'start-gateway-run' 'starts the Hermes gateway in manual mode when no service is installed'
   assert_contains "$temp_dir/state/actions.log" '--port 19119' 'starts the dashboard on the ezirius derived port'
   assert_contains "$temp_dir/state/browser.log" 'http://192.0.2.10:19119' 'opens the derived dashboard URL in the default browser on macOS'
   assert_contains "$temp_dir/state/actions.log" 'open-hermes-cli' 'opens the Hermes CLI on the VM every run'
 }
 
-test_skips_dashboard_restart_and_browser_reopen_when_dashboard_is_running_on_linux() {
+test_skips_dashboard_restart_and_still_opens_browser_when_dashboard_is_running_on_linux() {
   local temp_dir output_file base_dir vm_name
   temp_dir="$(mktemp -d)"
   output_file="$temp_dir/output.log"
@@ -295,12 +330,61 @@ test_skips_dashboard_restart_and_browser_reopen_when_dashboard_is_running_on_lin
 
   if ! TEST_UNAME=Linux run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
     cat "$output_file" >&2
-    fail 'hermes-agent-run should skip restarting an already running dashboard and still open the CLI on Linux'
+    fail 'hermes-agent-vm-run should skip restarting an already running dashboard and still open the CLI on Linux'
   fi
 
   assert_not_contains "$temp_dir/state/actions.log" 'start-dashboard' 'does not restart the dashboard when the expected port is already listening'
-  assert_not_contains "$temp_dir/state/browser.log" 'http://192.0.2.11:29119' 'does not reopen the browser when the dashboard is already running'
+  assert_contains "$temp_dir/state/browser.log" 'http://192.0.2.11:29119' 'opens the browser even when the dashboard is already running'
   assert_contains "$temp_dir/state/actions.log" 'open-hermes-cli' 'still opens the Hermes CLI on the VM every run'
+}
+
+test_uses_service_gateway_start_when_gateway_service_is_installed() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260430-115951-nala'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.11
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  : > "$temp_dir/state/gateway-service-installed-$vm_name"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-run should use service gateway start when a service is installed'
+  fi
+
+  assert_contains "$temp_dir/state/actions.log" 'start-gateway-service' 'uses the service gateway start path when a service unit is installed'
+  assert_not_contains "$temp_dir/state/actions.log" 'start-gateway-run' 'does not fall back to manual gateway mode when a service unit is installed'
+}
+
+test_waits_for_existing_dashboard_process_before_restarting() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260430-110508-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.10
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  : > "$temp_dir/state/gateway-running-$vm_name"
+  : > "$temp_dir/state/dashboard-pid-alive-$vm_name"
+  : > "$temp_dir/state/dashboard-running-$vm_name"
+  printf '1\n' > "$temp_dir/state/dashboard-health-failures-$vm_name"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-run should wait for an existing dashboard process before restarting it'
+  fi
+
+  assert_not_contains "$temp_dir/state/actions.log" 'start-dashboard' 'does not restart the dashboard when the existing process becomes healthy during the readiness wait'
+  assert_contains "$temp_dir/state/browser.log" 'http://192.0.2.10:19119' 'opens the browser once the already-starting dashboard becomes healthy'
 }
 
 test_fails_for_unknown_workspace_dashboard_port_mapping() {
@@ -317,10 +401,52 @@ test_fails_for_unknown_workspace_dashboard_port_mapping() {
   write_shared_config "$temp_dir" "$base_dir"
 
   if run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
-    fail 'hermes-agent-run should fail when the workspace has no configured dashboard port offset'
+    fail 'hermes-agent-vm-run should fail when the workspace has no configured dashboard port offset'
   fi
 
   assert_contains "$output_file" 'ERROR: Missing dashboard port offset for workspace: unknown' 'fails clearly when the workspace has no dashboard port mapping'
+}
+
+test_fails_clearly_when_dashboard_support_is_missing() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260430-110508-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.10
+  rm -f "$temp_dir/state/dashboard-supported"
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+
+  if run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    fail 'hermes-agent-vm-run should fail when Hermes dashboard support is missing'
+  fi
+
+  assert_contains "$output_file" 'ERROR: Hermes dashboard support is missing in hermes-agent-0-11-0-20260430-110508-ezirius. Re-run the Hermes installer with dashboard dependencies.' 'fails clearly when dashboard support is unavailable in the VM'
+}
+
+test_surfaces_dashboard_startup_failure() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260430-110508-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.10
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  printf 'uvicorn import failed\n' > "$temp_dir/state/dashboard-start-error-$vm_name"
+
+  if run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    fail 'hermes-agent-vm-run should fail clearly when dashboard startup exits with an error'
+  fi
+
+  assert_contains "$output_file" 'ERROR: Failed to start Hermes dashboard in hermes-agent-0-11-0-20260430-110508-ezirius: uvicorn import failed' 'surfaces the real dashboard startup error instead of only timing out'
 }
 
 test_help_and_documentation_headers() {
@@ -335,15 +461,19 @@ test_help_and_documentation_headers() {
   mkdir -p "$base_dir"
   write_shared_config "$temp_dir" "$base_dir"
 
-  run_in_fake_repo "$temp_dir" "$output_file" --help || fail 'hermes-agent-run --help should succeed'
-  assert_contains "$output_file" 'Usage: hermes-agent-run [vm-name]' 'shows help output'
-  assert_starts_with_comment "$temp_dir/scripts/shared/multipass/hermes-agent-run" 'run script should start with a comment header'
+  run_in_fake_repo "$temp_dir" "$output_file" --help || fail 'hermes-agent-vm-run --help should succeed'
+  assert_contains "$output_file" 'Usage: hermes-agent-vm-run [vm-name]' 'shows help output'
+  assert_starts_with_comment "$temp_dir/scripts/shared/multipass/hermes-agent-vm-run" 'run script should start with a comment header'
   assert_starts_with_comment "$0" 'run test should start with a comment header'
 }
 
 test_starts_stopped_vm_and_opens_browser_then_cli_on_macos
-test_skips_dashboard_restart_and_browser_reopen_when_dashboard_is_running_on_linux
+test_skips_dashboard_restart_and_still_opens_browser_when_dashboard_is_running_on_linux
+test_uses_service_gateway_start_when_gateway_service_is_installed
+test_waits_for_existing_dashboard_process_before_restarting
 test_fails_for_unknown_workspace_dashboard_port_mapping
+test_fails_clearly_when_dashboard_support_is_missing
+test_surfaces_dashboard_startup_failure
 test_help_and_documentation_headers
 
 printf 'PASS: test-hermes-agent-run.sh\n'

@@ -36,7 +36,7 @@ The current active implementation surface is:
 - `libs/shared/shared/common.sh`
 - `scripts/shared/multipass/hermes-agent-vm-create`
 - `scripts/shared/multipass/hermes-agent-vm-install`
-- `scripts/shared/multipass/hermes-agent-run`
+- `scripts/shared/multipass/hermes-agent-vm-run`
 - `tests/shared/multipass/test-hermes-agent-vm-create.sh`
 - `tests/shared/multipass/test-hermes-agent-vm-install.sh`
 - `tests/shared/multipass/test-hermes-agent-run.sh`
@@ -205,24 +205,25 @@ Behavior:
 18. Installs Homebrew only when `VM_BREW_PACKAGES` is non-empty and Brew is missing.
 19. Checks each configured Brew package individually and installs only missing packages.
 20. Installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the pinned release tag for both the installer script and the cloned checkout.
-21. Restores the persisted symlinks for `.env`, `auth.json`, and `config.yaml` when upstream setup overwrites them with local files, including reruns on already installed VMs.
-22. Delegates to the upstream Hermes installer as-is.
+21. Verifies that Hermes dashboard support is available after the install completes and fails clearly if the installed environment lacks the required dashboard dependencies.
+22. Restores the persisted symlinks for `.env`, `auth.json`, and `config.yaml` when upstream setup overwrites them with local files, including reruns on already installed VMs.
+23. Delegates to the upstream Hermes installer as-is.
 
-## `scripts/shared/multipass/hermes-agent-run`
+## `scripts/shared/multipass/hermes-agent-vm-run`
 
 This script ensures one installed Hermes agent virtual machine is ready for interactive use.
 
 Usage:
 
 ```text
-Usage: hermes-agent-run [vm-name]
+Usage: hermes-agent-vm-run [vm-name]
 ```
 
 Supported forms:
 
-- `hermes-agent-run`
-- `hermes-agent-run <full-vm-name>`
-- `hermes-agent-run --help`
+- `hermes-agent-vm-run`
+- `hermes-agent-vm-run <full-vm-name>`
+- `hermes-agent-vm-run --help`
 
 Behavior:
 
@@ -233,12 +234,15 @@ Behavior:
 5. Starts a selected stopped or suspended VM automatically.
 6. Waits for `multipass exec` readiness with bounded retries.
 7. Validates that the selected VM uses the configured Hermes mount target.
-8. Checks the gateway with `hermes gateway status` and starts it when needed.
+8. Checks the gateway with `hermes gateway status`, parses the real gateway state from the status output, and starts it when needed.
 9. Derives the dashboard port from the official base port `9119` plus the configured workspace offset.
 10. Uses port `19119` for `ezirius` and `29119` for `nala`.
-11. Starts the dashboard when it is not already listening on the derived port.
-12. Opens the dashboard in the default browser only when this workflow started it.
-13. Opens a fresh Hermes CLI session on the VM every time the workflow runs.
+11. Verifies that Hermes dashboard support is available before attempting to start the dashboard.
+12. Treats the dashboard as running only when the Hermes dashboard HTTP status endpoint responds on the derived port.
+13. Tracks the background dashboard process with a PID file and waits for an already-starting dashboard before deciding to restart it.
+14. Fails with the real dashboard startup error when the dashboard process exits or the HTTP status endpoint never becomes ready.
+15. Opens the dashboard in the default browser on every successful run once the dashboard is healthy.
+16. Opens a fresh Hermes CLI session on the VM every time the workflow runs.
 
 Selection output shape:
 

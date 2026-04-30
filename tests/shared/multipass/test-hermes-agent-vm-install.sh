@@ -157,6 +157,13 @@ log_call() {
 
 package_is_installed() {
   local package_name="$1"
+  local status_file="$STATE_DIR/installed-apt-status-$package_name"
+
+  if [[ -f "$status_file" ]]; then
+    [[ "$(<"$status_file")" == 'install ok installed' ]]
+    return
+  fi
+
   grep -Fxq -- "$package_name" "$STATE_DIR/installed-apt" 2>/dev/null
 }
 
@@ -359,7 +366,6 @@ INFOEOF
         ;;
       *check_brew_package*)
         case "$cmd" in
-          *'command -v nu'*|*'nu --version'*) command_is_installed nu ;;
           *' nushell '*) brew_package_is_installed nushell ;;
           *) exit 1 ;;
         esac
@@ -370,6 +376,9 @@ INFOEOF
         ;;
       *check_hermes_command*)
         command_is_installed hermes
+        ;;
+      *check_dashboard_command*)
+        [[ -f "$STATE_DIR/dashboard-supported" ]]
         ;;
       *install_hermes*)
         : > "$STATE_DIR/hermes-installed"
@@ -462,6 +471,7 @@ setup_vm_state() {
   : > "$temp_dir/state/actions.log"
   : > "$temp_dir/state/installed-apt"
   : > "$temp_dir/state/installed-brew"
+  : > "$temp_dir/state/dashboard-supported"
   printf 'missing\n' > "$temp_dir/state/hermes-home-state"
   printf '0\n' > "$temp_dir/state/exec-ready-failures-before-success"
   : > "$temp_dir/state/exec-ready-attempts"
@@ -698,6 +708,27 @@ test_shows_interactive_warning_before_upstream_hermes_setup_opens() {
   assert_contains "$output_file" 'Press any key to continue...' 'pauses for acknowledgement before upstream Hermes setup opens in interactive runs'
 }
 
+test_fails_when_hermes_dashboard_support_is_missing() {
+  local temp_dir output_file base_dir
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir"
+  rm -f "$temp_dir/state/dashboard-supported"
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  printf 'git\n' > "$temp_dir/state/installed-apt"
+
+  if run_in_fake_repo "$temp_dir" "$output_file" hermes-agent-0-11-0-20260428-181134-ezirius; then
+    fail 'hermes-agent-vm-install should fail when Hermes dashboard support is missing'
+  fi
+
+  assert_contains "$output_file" 'ERROR: Hermes dashboard support is missing in hermes-agent-0-11-0-20260428-181134-ezirius. Re-run the Hermes installer with dashboard dependencies.' 'fails clearly when the installed Hermes environment lacks dashboard support'
+}
+
 test_uses_passed_vm_name_and_installs_missing_software() {
   local temp_dir output_file base_dir
   temp_dir="$(mktemp -d)"
@@ -758,6 +789,31 @@ test_fails_when_vm_never_becomes_exec_ready() {
   assert_not_contains "$output_file" 'Installing missing apt packages' 'does not continue into install work after an exec failure'
 }
 
+test_treats_non_installed_dpkg_states_as_missing_apt_packages() {
+  local temp_dir output_file base_dir
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir"
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  printf 'install ok installed\n' > "$temp_dir/state/installed-apt-status-git"
+  printf 'deinstall ok config-files\n' > "$temp_dir/state/installed-apt-status-curl"
+  printf 'unpacked ok unpacked\n' > "$temp_dir/state/installed-apt-status-ca-certificates"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" hermes-agent-0-11-0-20260428-181134-ezirius; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-install should treat non-installed dpkg states as missing apt packages'
+  fi
+
+  assert_contains "$temp_dir/state/actions.log" 'apt-install' 'installs apt packages when dpkg reports non-installed or partial states'
+  assert_contains "$temp_dir/state/actions.log" ' curl ' 'reinstalls packages left only in config-files state'
+  assert_contains "$temp_dir/state/actions.log" ' ca-certificates' 'installs packages that are merely unpacked rather than fully installed'
+}
+
 test_rejects_legacy_partial_home_mounts() {
   local temp_dir output_file base_dir
   temp_dir="$(mktemp -d)"
@@ -806,8 +862,97 @@ test_preserves_correct_hermes_link_when_everything_is_present() {
   assert_not_contains "$temp_dir/state/actions.log" 'brew-install' 'does not reinstall Homebrew when already present'
   assert_not_contains "$temp_dir/state/actions.log" 'brew-package' 'does not reinstall Brew packages that are already present'
   assert_not_contains "$temp_dir/state/actions.log" 'hermes-install' 'does not reinstall Hermes when already present'
-  assert_not_contains "$temp_dir/state/actions.log" 'repair-overwritten-persisted-file' 'does not repair persisted Hermes files when Hermes is already installed'
+  assert_not_contains "$temp_dir/state/actions.log" 'repair-overwritten-persisted-file' 'does not repair persisted Hermes files when Hermes is already installed and the symlinks are already correct'
+  assert_contains "$output_file" 'Checking apt prerequisites in hermes-agent-0-11-0-20260428-181134-ezirius' 'shows apt prerequisite checking on reruns'
+  assert_contains "$output_file" 'Skipping apt prerequisites in hermes-agent-0-11-0-20260428-181134-ezirius: already installed' 'shows apt prerequisite skip result on reruns'
+  assert_contains "$output_file" 'Checking Homebrew in hermes-agent-0-11-0-20260428-181134-ezirius' 'shows Homebrew checking on reruns'
+  assert_contains "$output_file" 'Skipping Homebrew in hermes-agent-0-11-0-20260428-181134-ezirius: already installed' 'shows Homebrew skip result on reruns'
+  assert_contains "$output_file" 'Checking Brew package in hermes-agent-0-11-0-20260428-181134-ezirius: nushell' 'shows Brew package checking on reruns'
+  assert_contains "$output_file" 'Skipping Brew package in hermes-agent-0-11-0-20260428-181134-ezirius: nushell already installed' 'shows Brew package skip result on reruns'
+  assert_contains "$output_file" 'Checking Hermes Agent in hermes-agent-0-11-0-20260428-181134-ezirius' 'shows Hermes checking on reruns'
+  assert_contains "$output_file" 'Skipping Hermes Agent in hermes-agent-0-11-0-20260428-181134-ezirius: already installed' 'shows Hermes skip result on reruns'
+  assert_contains "$output_file" 'Checking persisted Hermes files in hermes-agent-0-11-0-20260428-181134-ezirius' 'shows persisted Hermes file checking on reruns'
+  assert_contains "$output_file" 'Skipping persisted Hermes files in hermes-agent-0-11-0-20260428-181134-ezirius: already correct' 'shows persisted Hermes file skip result on reruns'
   assert_not_contains "$output_file" 'WARNING: Hermes setup will open after the installation finishes. At the final step, answer no when it asks to start Hermes chat so setup can finish without opening the CLI.' 'does not warn before setup when Hermes is already installed'
+}
+
+test_skips_installed_brew_package_even_when_command_is_not_on_path() {
+  local temp_dir output_file base_dir
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir"
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  mark_all_persisted_items_correct "$temp_dir"
+  printf 'git\ncurl\nca-certificates\n' > "$temp_dir/state/installed-apt"
+  printf 'nushell\n' > "$temp_dir/state/installed-brew"
+  : > "$temp_dir/state/brew-installed"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" hermes-agent-0-11-0-20260428-181134-ezirius; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-install should skip installed Brew packages even if their commands are not on PATH'
+  fi
+
+  assert_not_contains "$temp_dir/state/actions.log" 'brew-package' 'does not rerun brew install for an already installed Brew package'
+}
+
+test_skips_homebrew_bootstrap_when_brew_is_installed_but_not_on_path() {
+  local temp_dir output_file base_dir
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir"
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  mark_all_persisted_items_correct "$temp_dir"
+  printf 'git\ncurl\nca-certificates\n' > "$temp_dir/state/installed-apt"
+  : > "$temp_dir/state/brew-installed"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" hermes-agent-0-11-0-20260428-181134-ezirius; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-install should skip Homebrew bootstrap when Brew is installed but not on PATH'
+  fi
+
+  assert_not_contains "$temp_dir/state/actions.log" 'brew-install' 'does not rerun the Homebrew bootstrap when Brew is already installed'
+}
+
+test_repairs_overwritten_persisted_files_when_hermes_is_already_installed() {
+  local temp_dir output_file base_dir
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir"
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  mark_all_persisted_items_correct "$temp_dir"
+  printf 'overwritten\n' > "$temp_dir/state/persisted-.env.state"
+  printf 'overwritten\n' > "$temp_dir/state/persisted-auth.json.state"
+  printf 'overwritten\n' > "$temp_dir/state/persisted-config.yaml.state"
+  printf 'git\ncurl\nca-certificates\n' > "$temp_dir/state/installed-apt"
+  printf 'nushell\n' > "$temp_dir/state/installed-brew"
+  : > "$temp_dir/state/brew-installed"
+  : > "$temp_dir/state/hermes-installed"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" hermes-agent-0-11-0-20260428-181134-ezirius; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-install should repair overwritten persisted files on an already installed VM'
+  fi
+
+  assert_not_contains "$temp_dir/state/actions.log" 'hermes-install' 'does not reinstall Hermes while repairing overwritten persisted files'
+  assert_contains "$temp_dir/state/actions.log" 'repair-overwritten-persisted-file .env' 'repairs an overwritten .env symlink on an already installed VM'
+  assert_contains "$temp_dir/state/actions.log" 'repair-overwritten-persisted-file auth.json' 'repairs an overwritten auth.json symlink on an already installed VM'
+  assert_contains "$temp_dir/state/actions.log" 'repair-overwritten-persisted-file config.yaml' 'repairs an overwritten config.yaml symlink on an already installed VM'
+  assert_contains "$output_file" 'Checking persisted Hermes files in hermes-agent-0-11-0-20260428-181134-ezirius' 'shows persisted Hermes file checking before rerun repair'
 }
 
 test_replaces_existing_full_hermes_symlink_with_local_directory() {
@@ -869,10 +1014,15 @@ test_does_not_warn_when_pinned_hermes_agent_version_is_current_or_lookup_fails
 test_shows_interactive_newer_hermes_agent_warning
 test_warns_before_upstream_hermes_setup_opens
 test_shows_interactive_warning_before_upstream_hermes_setup_opens
+test_fails_when_hermes_dashboard_support_is_missing
 test_uses_passed_vm_name_and_installs_missing_software
 test_fails_when_vm_never_becomes_exec_ready
+test_treats_non_installed_dpkg_states_as_missing_apt_packages
 test_rejects_legacy_partial_home_mounts
 test_preserves_correct_hermes_link_when_everything_is_present
+test_skips_installed_brew_package_even_when_command_is_not_on_path
+test_skips_homebrew_bootstrap_when_brew_is_installed_but_not_on_path
+test_repairs_overwritten_persisted_files_when_hermes_is_already_installed
 test_replaces_existing_full_hermes_symlink_with_local_directory
 test_ignores_persisted_hermes_directory_when_command_is_missing
 test_documentation_headers
