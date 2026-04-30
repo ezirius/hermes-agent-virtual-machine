@@ -402,6 +402,41 @@ ensure_persisted_hermes_layout() {
   done
 }
 
+persisted_hermes_file_was_overwritten() {
+  local vm_name="$1"
+  local item_name="$2"
+  local quoted_item_path
+
+  quoted_item_path="$(shell_quote "$HERMES_HOME_DIR/$item_name")"
+  run_vm_bash "$vm_name" "# check_overwritten_persisted_hermes_file $item_name
+[[ -f $quoted_item_path && ! -L $quoted_item_path ]]"
+}
+
+repair_overwritten_persisted_hermes_file() {
+  local vm_name="$1"
+  local item_name="$2"
+  local quoted_item_path
+  local quoted_persist_path
+
+  quoted_item_path="$(shell_quote "$HERMES_HOME_DIR/$item_name")"
+  quoted_persist_path="$(shell_quote "$HERMES_PERSIST_ROOT/$item_name")"
+  run_vm_bash "$vm_name" "# repair_overwritten_persisted_hermes_file $item_name
+mv $quoted_item_path $quoted_persist_path
+ln -s $quoted_persist_path $quoted_item_path"
+}
+
+repair_overwritten_hermes_files_after_install() {
+  local vm_name="$1"
+  local item_name
+
+  for item_name in .env auth.json config.yaml; do
+    if persisted_hermes_file_was_overwritten "$vm_name" "$item_name"; then
+      print_amber "Restoring persisted Hermes file link in $vm_name: $item_name"
+      repair_overwritten_persisted_hermes_file "$vm_name" "$item_name"
+    fi
+  done
+}
+
 package_is_installed() {
   local vm_name="$1"
   local package_name="$2"
@@ -560,6 +595,7 @@ install_missing_software() {
   else
     warn_before_hermes_setup_cli_choice
     install_hermes "$vm_name"
+    repair_overwritten_hermes_files_after_install "$vm_name"
   fi
 }
 

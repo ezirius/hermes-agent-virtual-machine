@@ -201,6 +201,15 @@ mark_persisted_item_state() {
   printf '%s\n' "$state_name" > "$STATE_DIR/persisted-${item_name//\//_}.state"
 }
 
+mark_default_persisted_items_correct() {
+  local temp_dir="$1"
+  local item_name
+
+  for item_name in .env config.yaml SOUL.md AGENTS.md auth.json cron sessions logs pairing hooks image_cache audio_cache memories skills whatsapp; do
+    printf 'correct\n' > "$temp_dir/state/persisted-${item_name//\//_}.state"
+  done
+}
+
 case "$1" in
   list)
     log_call "$*"
@@ -319,6 +328,17 @@ INFOEOF
         printf 'ensure-persisted-link %s\n' "$item_name" >> "$STATE_DIR/actions.log"
         mark_persisted_item_state "$item_name" correct
         ;;
+      *check_overwritten_persisted_hermes_file*)
+        item_name="${cmd_header##*file }"
+        item_name="${item_name%% *}"
+        [[ "$(persisted_item_state "$item_name")" == 'overwritten' ]]
+        ;;
+      *repair_overwritten_persisted_hermes_file*)
+        item_name="${cmd_header##*file }"
+        item_name="${item_name%% *}"
+        printf 'repair-overwritten-persisted-file %s\n' "$item_name" >> "$STATE_DIR/actions.log"
+        mark_persisted_item_state "$item_name" correct
+        ;;
       *dpkg-query*)
         case "$cmd" in
           *' git '*) package_is_installed git ;;
@@ -354,6 +374,11 @@ INFOEOF
       *install_hermes*)
         : > "$STATE_DIR/hermes-installed"
         printf 'hermes-install %s\n' "$cmd" >> "$STATE_DIR/actions.log"
+        for item_name in .env auth.json config.yaml; do
+          if [[ "$(persisted_item_state "$item_name")" == 'correct' ]]; then
+            mark_persisted_item_state "$item_name" overwritten
+          fi
+        done
         ;;
       *)
         exit 0
@@ -396,7 +421,7 @@ write_shared_config() {
     'VM_HOME_DIR=/home/ubuntu' \
     'HERMES_HOME_DIR=/home/ubuntu/.hermes' \
     'HERMES_PERSIST_ROOT=/home/ubuntu/.hermes-agent-home/.hermes' \
-    "HERMES_PERSIST_FILES='.env config.yaml SOUL.md AGENTS.md'" \
+    "HERMES_PERSIST_FILES='.env config.yaml SOUL.md AGENTS.md auth.json'" \
     "HERMES_PERSIST_DIRS='cron sessions logs pairing hooks image_cache audio_cache memories skills whatsapp'" \
     'VM_EXEC_READY_MAX_ATTEMPTS=4' \
     'VM_EXEC_READY_SLEEP_SECONDS=0' \
@@ -415,13 +440,19 @@ run_in_fake_repo() {
   "$temp_dir/scripts/shared/multipass/hermes-agent-vm-install" "$@" > "$output_file" 2>&1
 }
 
-mark_all_persisted_items_correct() {
+mark_default_persisted_items_correct() {
   local temp_dir="$1"
   local item_name
 
   for item_name in .env config.yaml SOUL.md AGENTS.md auth.json cron sessions logs pairing hooks image_cache audio_cache memories skills whatsapp; do
     printf 'correct\n' > "$temp_dir/state/persisted-${item_name//\//_}.state"
   done
+}
+
+mark_all_persisted_items_correct() {
+  local temp_dir="$1"
+
+  mark_default_persisted_items_correct "$temp_dir"
 }
 
 setup_vm_state() {
@@ -696,6 +727,9 @@ test_uses_passed_vm_name_and_installs_missing_software() {
   assert_contains "$temp_dir/state/actions.log" 'brew-package' 'installs missing Brew packages'
   assert_contains "$temp_dir/state/multipass.log" '/home/linuxbrew/.linuxbrew/bin/brew shellenv' 'bootstraps Brew shellenv before installing Brew packages after a fresh Brew install'
   assert_contains "$temp_dir/state/actions.log" 'hermes-install' 'installs Hermes when the command is missing'
+  assert_contains "$temp_dir/state/actions.log" 'repair-overwritten-persisted-file .env' 'moves the upstream-written .env back into the persisted target and restores the symlink'
+  assert_contains "$temp_dir/state/actions.log" 'repair-overwritten-persisted-file auth.json' 'moves the upstream-written auth.json back into the persisted target and restores the symlink'
+  assert_contains "$temp_dir/state/actions.log" 'repair-overwritten-persisted-file config.yaml' 'moves the upstream-written config.yaml back into the persisted target and restores the symlink'
   assert_contains "$temp_dir/state/actions.log" 'v2026.4.23/scripts/install.sh' 'uses the pinned Hermes installer release URL'
   assert_contains "$temp_dir/state/actions.log" '--branch v2026.4.23' 'passes the pinned Hermes release tag to the upstream installer'
   assert_contains "$temp_dir/state/actions.log" '--hermes-home /home/ubuntu/.hermes' 'passes the managed Hermes home directory to the upstream installer'
@@ -772,6 +806,7 @@ test_preserves_correct_hermes_link_when_everything_is_present() {
   assert_not_contains "$temp_dir/state/actions.log" 'brew-install' 'does not reinstall Homebrew when already present'
   assert_not_contains "$temp_dir/state/actions.log" 'brew-package' 'does not reinstall Brew packages that are already present'
   assert_not_contains "$temp_dir/state/actions.log" 'hermes-install' 'does not reinstall Hermes when already present'
+  assert_not_contains "$temp_dir/state/actions.log" 'repair-overwritten-persisted-file' 'does not repair persisted Hermes files when Hermes is already installed'
   assert_not_contains "$output_file" 'WARNING: Hermes setup will open after the installation finishes. At the final step, answer no when it asks to start Hermes chat so setup can finish without opening the CLI.' 'does not warn before setup when Hermes is already installed'
 }
 

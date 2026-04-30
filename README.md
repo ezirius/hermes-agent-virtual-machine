@@ -200,7 +200,8 @@ Behavior:
 18. Installs Homebrew only when `VM_BREW_PACKAGES` is non-empty and Brew is missing.
 19. Installs only missing Brew packages.
 20. Installs Hermes Agent only when `hermes` is missing, using the pinned release tag for both the installer script and the cloned checkout.
-21. Delegates to the upstream Hermes installer as-is.
+21. Restores the persisted symlinks for `.env`, `auth.json`, and `config.yaml` when upstream setup overwrites them with local files.
+22. Delegates to the upstream Hermes installer as-is.
 
 Selection output shape:
 
