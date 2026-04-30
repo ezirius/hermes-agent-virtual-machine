@@ -1,103 +1,248 @@
-# Personal macOS installation and configuration helpers
+# hermes-agent-virtual-machine
 
-This repository now automates the macOS Homebrew, Caddy, Podman, and standalone system-settings workflow.
+## Current Layout
 
-## Layout
+The current active repo layout is intentionally small:
 
-A category is the top-level folder such as `config/`, `docs/`, `scripts/`, or `tests/`.
+- `configs/` stores application configs grouped by OS scope.
+- `libs/shared/` stores shell helpers shared by macOS and Linux scripts.
+- `scripts/` stores runnable scripts grouped by OS scope and application.
+- `tests/shared/` stores shared shell tests grouped by application.
+- `logs/` is reserved for runtime output and is gitignored.
 
-A subcategory is the next folder that groups files by tool or topic such as `brew/`, `caddy/`, `podman/`, `shared/`, or `system/`.
+Path conventions follow:
 
-Scope tells you who a file is for. `shared/` means every machine can use it. `macos/` means the file is for macOS. A hostname in a filename means the file is only for that machine.
+- `scripts/<os>/<app>/...`
+- `configs/<os>/<app>/...`
+- `tests/shared/<app>/...`
 
-- `config/` stores managed settings files
-- `config/brew/` stores Brewfiles and Brew wrapper settings
-- `config/caddy/` stores the managed Caddyfile source
-- `config/podman/` stores Podman machine and runtime defaults
-- `config/repo/` stores repo-wide naming and path rules
-- `config/system/` stores managed macOS system-setting defaults
-- `docs/` stores setup notes written for people
-- `lib/shell/shared/` stores shared shell helpers
-- `scripts/` stores runnable setup and verification commands
-- `tests/shared/shared/` stores the shared test runner entrypoints and shared shell checks
+OS scope tokens mean:
 
-## Quickstart
+- `shared` works on both macOS and Linux.
+- `macos` works only on macOS.
+- `linux` works only on Linux.
 
-Before running the managed setup flow:
+The current active application family is `multipass`.
 
-1. Ensure `python3` is already available on the machine. Several managed scripts use it before the Brewfile-managed packages are installed.
+All external runtime values must live under `configs/`.
+Missing required runtime config files are hard failures.
+Test fixtures may remain inline in tests.
 
-2. Ensure Homebrew itself is already installed. This repository intentionally does not run the upstream moving installer script automatically.
+## Active Files
 
-Run these in order:
+The current active implementation surface is:
 
-1. Run `scripts/brew/macos/brew-install`
-2. Run `scripts/brew/macos/brew-upgrade`
-3. Run `scripts/brew/macos/brew-configure`
-4. Run `scripts/brew/macos/brew-service start`
-5. Optionally run `scripts/podman/macos/podman-check`
+- `configs/shared/multipass/multipass-shared.conf`
+- `libs/shared/shared/common.sh`
+- `scripts/shared/multipass/hermes-agent-vm-create`
+- `scripts/shared/multipass/hermes-agent-vm-install`
+- `tests/shared/multipass/test-hermes-agent-vm-create.sh`
+- `tests/shared/multipass/test-hermes-agent-vm-install.sh`
+- `AGENTS.md`
+- `README.md`
 
-Or run `scripts/brew/macos/brew-bootstrap` to execute the same managed script sequence in one command once the prerequisites above are already in place.
+These files are the current source of truth for the repo contract.
 
-The shared macOS Brewfile installs the managed package set for this repository: `caddy`, `podman`, `podman-compose`, and `podman-desktop`. Wrapper defaults live in metadata files under `config/`, with `config/repo/` and `config/podman/` supporting the remaining shared shell helpers.
+## Shared Config
 
-## Config selection
+`configs/shared/multipass/multipass-shared.conf` is the required shared app config
+for the current Multipass workflows.
 
-This repository uses layered shared and host-specific config.
+It currently owns:
 
-For every managed config family:
+- pinned Hermes semver and release tag
+- pinned Ubuntu release
+- default CPU, memory, and disk sizing
+- shared workspace base directory
+- shared mount subdirectory and guest mount path
+- VM username and home path
+- Hermes persistence-root and symlink paths
+- apt prerequisite packages
+- optional Brew-managed packages
+- upstream install URLs for Hermes and Homebrew
+- best-effort upstream release-check URLs and timeouts
 
-1. The shared file is installed or loaded first when it exists.
-2. The matching host-specific file is installed or loaded after it when it exists.
-3. Host matching uses the machine hostname up to, but not including, the first `.`.
-4. Either file may be absent.
+The current pinned values are:
 
-- Brewfiles:
-  - shared: `config/brew/macos/brew-packages-shared.Brewfile`
-  - host-specific: `config/brew/macos/brew-packages-<host>.Brewfile`
-In the current repository state, the shared Brewfile is used when it exists, and the matching host-specific Brewfile is applied after it when it exists.
+| Key | Value |
+|---|---|
+| `HERMES_AGENT_VERSION` | `0.11.0` |
+| `HERMES_AGENT_RELEASE_TAG` | `v2026.4.23` |
+| `UBUNTU_RELEASE` | `24.04` |
+| `VM_CPUS` | `1` |
+| `VM_MEMORY` | `1G` |
+| `VM_DISK` | `5G` |
+| `VM_MOUNT_SUBDIR` | `hermes-agent-home` |
+| `VM_GUEST_MOUNT_PATH` | `/home/ubuntu/.hermes-agent-home` |
+| `VM_DOCUMENTS_MOUNT_SUBDIR` | `hermes-agent-documents` |
+| `VM_DOCUMENTS_GUEST_MOUNT_PATH` | `/home/ubuntu/documents` |
+| `HERMES_PERSIST_ROOT` | `/home/ubuntu/.hermes-agent-home` |
+| `HERMES_STATE_DIRNAME` | `.hermes` |
+| `HERMES_LINK_PATH` | `/home/ubuntu/.hermes` |
+| `VM_EXEC_READY_MAX_ATTEMPTS` | `12` |
+| `VM_EXEC_READY_SLEEP_SECONDS` | `5` |
+| `VM_APT_PREREQUISITES` | `git curl ca-certificates` |
+| `VM_BREW_PACKAGES` | `nushell` |
 
-`scripts/brew/macos/brew-install` first checks for Xcode Command Line Tools and triggers `xcode-select --install` if they are missing, then stops until that installation is complete. After that, it checks for an existing Homebrew installation, stops with a manual-install message when Homebrew is missing, and then installs only missing entries from the selected Brewfile using the normal host-fallback rules. `scripts/brew/macos/brew-install` and `scripts/brew/macos/brew-upgrade` also require this repository to have at least one commit and a clean checkout before they run. This repository does not execute the upstream moving installer script automatically because that path is not checksum-verifiable in this workflow.
+## `scripts/shared/multipass/hermes-agent-vm-create`
 
-`caddy` is managed through the shared and matching host-specific files under `config/caddy/macos/` together with Homebrew's background service integration.
+This script creates a new Hermes agent virtual machine only.
 
-The normal Caddy change workflow is:
+Usage:
 
-1. Edit `config/caddy/macos/caddy-runtime-shared.Caddyfile` and `config/caddy/macos/caddy-runtime-<host>.Caddyfile` as needed
-2. Run `scripts/caddy/macos/caddy-configure`
-3. Run `scripts/caddy/macos/caddy-service reload`
+```text
+Usage: hermes-agent-vm-create [workspace]
+```
 
-For local HTTPS trust, run `scripts/caddy/macos/caddy-trust` after `scripts/caddy/macos/caddy-configure` has deployed the managed Caddyfile for `https://127.0.0.1:8123`. In the default workflow this already happens inside `scripts/brew/macos/brew-configure`.
+Supported forms:
 
-`scripts/brew/macos/brew-configure` is the post-install umbrella command for the current Brew workflow. It loads `config/brew/macos/brew-settings-shared.conf` first when it exists, then `config/brew/macos/brew-settings-<host>.conf` when it exists. The current shared defaults are:
+- `hermes-agent-vm-create`
+- `hermes-agent-vm-create <workspace>`
+- `hermes-agent-vm-create --help`
 
-1. `scripts/caddy/macos/caddy-configure`
-2. `scripts/caddy/macos/caddy-trust`
-3. `scripts/podman/macos/podman-configure`
-4. `scripts/system/macos/system-configure`
+Rejected forms:
 
-`scripts/brew/macos/brew-service` is the service-lifecycle umbrella command. It currently manages the background Caddy service and accepts `start`, `stop`, `restart`, `reload`, and `status`.
+- `hermes-agent-vm-create -h`
+- unknown flags
+- more than one positional argument
 
-Managed user config is centralised under `~/.config`:
+Invalid usage fails with:
 
-- `~/.config/containers/containers.conf`
+```text
+ERROR: hermes-agent-vm-create takes either no arguments, one workspace argument, or --help.
+```
 
-Where possible, the repository adds managed include or autoload files instead of replacing user primary config wholesale.
+Behavior:
 
-Operational defaults are expected to live in configuration files under `config/` rather than in scripts or `lib/shell/shared/common.sh`. Scripts keep control flow and validation logic, while config files own path layouts, service defaults, deployment manifests, and wrapper-level default values.
+1. Detects the repo root from the script location.
+2. Requires `configs/shared/multipass/multipass-shared.conf`.
+3. Fails clearly if the config file is missing.
+4. Fails clearly if a required config value is missing or empty.
+5. Reads workspaces from the immediate child directories under `VM_BASE_DIR`.
+6. Validates a passed workspace strictly against those immediate child names.
+7. Checks the latest Ubuntu LTS release best-effort and warns when the pinned release is stale.
+8. Continues even when the Ubuntu LTS lookup fails or cannot be parsed.
+9. Prompts for interactive selection when no workspace argument is provided.
+10. Creates `<workspace>/hermes-agent-home` if it is missing.
+11. Creates `<workspace>/hermes-agent-documents` if it is missing.
+12. Builds the instance name from the pinned Hermes semver, South Africa date,
+    South Africa time, and workspace.
+13. Runs `multipass launch` with the pinned Ubuntu release, CPU, memory, disk,
+     the Hermes persistence mount path, and the documents mount path from the shared config.
 
-The repository also ships a macOS system-settings command:
+The current VM naming format is:
 
-1. `scripts/system/macos/system-configure`
+```text
+hermes-agent-<normalized-semver>-<YYYYMMDD>-<HHMMSS>-<workspace>
+```
 
-It now runs as part of `scripts/brew/macos/brew-configure`, and it can still be run directly when you only want to re-apply the managed system settings.
+Example:
 
-Run `scripts/system/macos/system-configure --help` to inspect the command without applying the managed settings.
+```text
+hermes-agent-0-11-0-20260428-181134-ezirius
+```
 
-See `docs/caddy/macos/caddy.md`, `docs/podman/macos/podman.md`, and `docs/system/macos/system.md` for the focused macOS notes. The machine install step applies the configured Podman machine settings before starting the machine.
+The current create workflow mounts these host paths into the VM:
 
-## Verification
+| Host path | VM path | Purpose |
+|---|---|---|
+| `<workspace>/hermes-agent-home` | `/home/ubuntu/.hermes-agent-home` | Hermes persistence root |
+| `<workspace>/hermes-agent-documents` | `/home/ubuntu/documents` | documents mount |
 
-The main verification entrypoint is `tests/shared/shared/test-all.sh`.
+## `scripts/shared/multipass/hermes-agent-vm-install`
 
-Scripts that do not take positional arguments now reject them explicitly, and scripts with a single optional override accept at most one positional argument.
+This script installs configured software into an existing Hermes agent virtual
+machine by delegating to the pinned upstream Hermes installer release.
+
+Usage:
+
+```text
+Usage: hermes-agent-vm-install [vm-name]
+```
+
+Supported forms:
+
+- `hermes-agent-vm-install`
+- `hermes-agent-vm-install <full-vm-name>`
+- `hermes-agent-vm-install --help`
+
+Rejected forms:
+
+- `hermes-agent-vm-install -h`
+- unknown flags
+- more than one positional argument
+
+Invalid usage fails with:
+
+```text
+ERROR: hermes-agent-vm-install takes either no arguments, one virtual machine name argument, or --help.
+```
+
+Behavior:
+
+1. Detects the repo root from the script location.
+2. Requires `configs/shared/multipass/multipass-shared.conf`.
+3. Accepts either an explicit full VM name or no VM name.
+4. When no VM name is passed, lists only matching Hermes agent virtual machines.
+5. Groups the list by workspace and sorts newest to oldest within each group.
+6. Uses one global numeric selection map and shows `|`-separated state labels.
+7. Checks the latest Hermes Agent release best-effort and warns when the pinned version is stale.
+8. Continues even when the Hermes release lookup fails or cannot be parsed.
+9. Starts a selected stopped or suspended VM automatically.
+10. Validates that the selected VM uses the Hermes persistence mount target from config.
+11. Waits for `multipass exec` readiness with bounded retries and prints each attempt.
+12. Prints a success line when the selected VM becomes exec-ready.
+13. Ensures the persistence root exists at `/home/ubuntu/.hermes-agent-home/.hermes`.
+14. Ensures `/home/ubuntu/.hermes` exists as a local directory inside the VM.
+15. Ensures the configured persisted Hermes files and directories are linked inside `/home/ubuntu/.hermes`.
+16. Leaves the live Hermes checkout under `/home/ubuntu/.hermes/hermes-agent` on the VM-local filesystem.
+17. Installs only missing apt prerequisite packages.
+18. Installs Homebrew only when `VM_BREW_PACKAGES` is non-empty and Brew is missing.
+19. Installs only missing Brew packages.
+20. Installs Hermes Agent only when `hermes` is missing, using the pinned release tag for both the installer script and the cloned checkout.
+21. Delegates to the upstream Hermes installer as-is.
+
+Selection output shape:
+
+```text
+Available Hermes agent virtual machines
+
+ezirius
+1. hermes-agent-0-11-0-20260428-181134-ezirius | Running
+2. hermes-agent-0-11-0-20260427-221500-ezirius | Stopped
+
+nala
+3. hermes-agent-0-11-0-20260426-101010-nala | Suspended
+
+Select a virtual machine, or q to quit: 
+```
+
+## Shared Helpers
+
+`libs/shared/shared/common.sh` owns only generic helpers such as:
+
+- color and error output
+- help output helper
+- repo-root resolution from a script path
+- required config loading and validation helpers
+- OS, host, and username detection
+- normalized token generation
+- South Africa date and time helpers
+
+Workflow-specific Multipass logic stays in `scripts/shared/multipass/`.
+
+## Tests
+
+The active workflows are covered by:
+
+- `tests/shared/multipass/test-hermes-agent-vm-create.sh`
+- `tests/shared/multipass/test-hermes-agent-vm-install.sh`
+
+Run them with:
+
+```bash
+tests/shared/multipass/test-hermes-agent-vm-create.sh
+tests/shared/multipass/test-hermes-agent-vm-install.sh
+```
+
+Both tests are fake-repo characterization tests with stubbed system commands.

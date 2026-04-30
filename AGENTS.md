@@ -1,0 +1,227 @@
+# AGENTS
+
+## Standing Reminders
+
+- Always use British English.
+- Always use the metric system.
+- If imperial units are the standard for a measurement type, use metric first and imperial in parentheses.
+- Always be concise.
+- Always present responses in a very clear and easy to read format.
+- Use tables where appropriate.
+- Always keep all code as simple as possible.
+- Keep external values in config files for all scripts and shared libraries.
+- Do not make scripts or shared libraries declarative with embedded external values.
+- Test files are the exception and may keep test-specific values inline.
+- Always keep all scripts, code, libraries, tests, and configs well documented.
+
+## Purpose
+
+This repository manages Hermes agent virtual machines through a small shared
+shell workflow.
+
+The current active focus is Multipass VM creation and in-VM installation for
+pinned Hermes agent and Ubuntu releases.
+
+## Current Active Layout
+
+- `configs/` stores application configs grouped by OS scope.
+- `libs/shared/` stores shell helpers shared by macOS and Linux scripts.
+- `scripts/` stores runnable scripts grouped by OS scope and application.
+- `tests/shared/` stores shared shell tests grouped by application.
+- `logs/` stores runtime activity logs and is gitignored.
+
+### Active Files
+
+The current active implementation surface is:
+
+- `configs/shared/multipass/multipass-shared.conf`
+- `libs/shared/shared/common.sh`
+- `scripts/shared/multipass/hermes-agent-vm-bootstrap`
+- `scripts/shared/multipass/hermes-agent-vm-create`
+- `scripts/shared/multipass/hermes-agent-vm-install`
+- `tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh`
+- `tests/shared/multipass/test-hermes-agent-vm-create.sh`
+- `tests/shared/multipass/test-hermes-agent-vm-install.sh`
+
+Keep rules, documentation, and behavior aligned with these files.
+
+## Naming Rules
+
+### OS Scope
+
+- `shared` means the workflow applies to both macOS and Linux.
+- `macos` means the workflow applies only to macOS.
+- `linux` means the workflow applies only to Linux.
+
+### Paths
+
+Scripts follow:
+
+```text
+scripts/<os>/<application>/...
+```
+
+Configs follow:
+
+```text
+configs/<os>/<application>/...
+```
+
+Tests follow:
+
+```text
+tests/shared/<application>/...
+```
+
+The current active application family is `multipass`.
+
+## Current Workflow Behavior
+
+### `scripts/shared/multipass/hermes-agent-vm-create`
+
+This script currently:
+
+1. detects repo root from the script path
+2. requires `configs/shared/multipass/multipass-shared.conf`
+3. fails clearly when the shared config file is missing
+4. fails clearly when a required config value is missing or empty
+5. reads workspaces from the immediate child directories under `VM_BASE_DIR`
+6. accepts either no arguments, one workspace argument, or `--help`
+7. rejects `-h`, unknown flags, and extra positional arguments
+8. validates a passed workspace against the discovered immediate child names
+9. checks the latest Ubuntu LTS release best-effort and warns when the pinned release is stale
+10. prompts for workspace selection when no workspace argument is provided
+11. re-prompts after invalid interactive selection
+12. exits cleanly when the user selects `q`
+13. exits cleanly on EOF with a warning
+14. creates `<workspace>/<VM_MOUNT_SUBDIR>` when it is missing
+15. creates `<workspace>/<VM_DOCUMENTS_MOUNT_SUBDIR>` when it is missing
+16. names the instance as `hermes-agent-<normalized-semver>-<date>-<time>-<workspace>`
+17. launches Multipass with the pinned Ubuntu release, CPU, memory, disk, and both configured mount paths from the shared config
+
+### `scripts/shared/multipass/hermes-agent-vm-install`
+
+This script currently:
+
+1. detects repo root from the script path
+2. requires `configs/shared/multipass/multipass-shared.conf`
+3. accepts either no arguments, one full VM name argument, or `--help`
+4. rejects `-h`, unknown flags, and extra positional arguments
+5. discovers only Hermes agent virtual machines from `multipass list --format csv`
+6. groups discovered VMs by workspace suffix in the VM name
+7. sorts virtual machines newest to oldest within each workspace
+8. shows global numeric selection with `|`-separated state labels
+9. checks the latest Hermes Agent release best-effort and warns when the pinned version is stale
+10. starts a selected stopped or suspended VM automatically
+11. validates that the selected VM mount target matches `VM_GUEST_MOUNT_PATH`
+12. ensures the Hermes persistence root exists
+13. ensures the persistent Hermes state directory exists
+14. ensures `~/.hermes` exists as a local directory inside the VM
+15. ensures the configured persisted Hermes files and directories are linked inside `~/.hermes`
+16. waits for exec readiness with bounded retries and per-attempt output
+17. installs only missing apt prerequisite packages
+18. installs Homebrew only when Brew packages are configured and Brew is missing
+19. installs only missing Brew packages
+20. installs Hermes Agent only when `hermes` is missing, using the pinned release tag for both the installer script and the cloned checkout
+21. leaves the live Hermes checkout under `~/.hermes/hermes-agent` on the VM-local filesystem
+22. delegates to the upstream Hermes installer as-is
+
+### `scripts/shared/multipass/hermes-agent-vm-bootstrap`
+
+This script currently:
+
+1. detects repo root from the script path
+2. requires `configs/shared/multipass/multipass-shared.conf`
+3. accepts either no arguments, one workspace argument, or `--help`
+4. rejects `-h`, unknown flags, and extra positional arguments
+5. discovers workspaces from the immediate child directories under `VM_BASE_DIR`
+6. validates a passed workspace against the discovered immediate child names
+7. prompts for workspace selection when no workspace argument is provided
+8. re-prompts after invalid interactive selection
+9. exits cleanly when the user selects `q`
+10. exits cleanly on EOF with a warning
+11. runs the create workflow for the selected workspace
+12. resolves the newest Hermes agent virtual machine for that workspace
+13. runs the install workflow against the resolved virtual machine
+
+## Shared Config Rules
+
+`configs/shared/multipass/multipass-shared.conf` is the current shared app
+config for Multipass workflows.
+
+It is the right place for:
+
+- pinned Hermes agent semver and release tag
+- pinned Ubuntu release
+- default CPU, memory, and disk sizing
+- shared workspace base directory
+- shared mount subdirectory and guest mount path
+- VM username and home path
+- Hermes persistence-root and home-state paths
+- apt prerequisite packages
+- optional Brew-managed packages
+- upstream install URLs
+- best-effort upstream release-check URLs and timeouts
+
+It must be treated as required by active Multipass scripts.
+
+Do not embed fallback defaults in scripts when the config is missing.
+
+## Shared Code Rules
+
+- Put reusable shell helpers in `libs/shared/`.
+- Keep script-specific orchestration in `scripts/<os>/<application>/`.
+- If code is shared by both macOS and Linux, prefer `libs/shared/shared/common.sh`
+  first unless there is already a better-focused shared file.
+- Do not move Multipass-specific business rules into
+  `libs/shared/shared/common.sh` unless they are clearly reused.
+
+## Output Rules
+
+Use:
+
+- green for success and active selections
+- amber for warnings and skips
+- red for errors
+
+Keep non-interactive output plain text.
+
+For interactive selection prompts, keep the contract simple:
+
+- numbered flat list
+- inline prompt ending with `: `
+- `ERROR: Invalid selection.` on invalid input
+- `WARNING: No selection received. Exiting.` on EOF
+
+## Implementation Rules
+
+- Prefer the smallest practical change.
+- Always use superpowers and TDD for all tasks.
+- Use TDD for behavioral changes and refactors that can affect behavior.
+- Treat all installation workflows as idempotent. If software, package-manager state, or installed files already exist and are valid, do not reinstall or recreate them. This applies to Brew itself, Brew-managed packages and files, Hermes Agent, and all other install-managed software or artefacts.
+- Keep shell code compatible with the current macOS Bash environment.
+- Prefer simple portable shell patterns over newer Bash-only features when a
+  compatible alternative exists.
+- Shared entrypoint scripts should accept only the documented arguments.
+- Any unsupported argument pattern should fail clearly and direct the user to
+  `--help`.
+
+## Testing Rules
+
+- Update or add tests before changing behavior.
+- Keep `tests/shared/multipass/test-hermes-agent-vm-bootstrap.sh` green.
+- Keep `tests/shared/multipass/test-hermes-agent-vm-create.sh` green.
+- Keep `tests/shared/multipass/test-hermes-agent-vm-install.sh` green.
+- Prefer fake repo tests with stubbed system commands for shared script behavior.
+- Cover interactive selection behavior, invalid input retries, EOF handling, and
+  final command construction.
+- Run shell syntax checks on changed scripts and libraries.
+
+## Documentation Rules
+
+- Every active script, config, shared library, test file, and doc must be well documented.
+- Add short header comments to active scripts and config files when the contract
+  is not obvious from the filename alone.
+- Add a short header comment to each active test file describing covered
+  behaviors and the isolation approach when it is not obvious from the filename.
+- Keep active docs precise and aligned with the current file layout and behavior.

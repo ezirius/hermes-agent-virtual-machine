@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# Create and install one Hermes agent virtual machine with the shared Multipass defaults.
+
+set -euo pipefail
+
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/../../../libs/shared/shared/common.sh"
+
+WORKSPACES=()
+SELECTED_WORKSPACE=''
+
+show_usage() {
+  show_help "Usage: $(basename "$0") [workspace]
+
+Create a Hermes agent virtual machine and install the configured software inside it.
+
+Arguments:
+  workspace   Optional workspace directory name under the configured base directory.
+              If omitted, the script prompts for a selection.
+
+Options:
+  --help      Show this help message and exit.
+
+Notes:
+  - Select a workspace, or q to quit:
+  - Workspace names come from the immediate child directories under VM_BASE_DIR.
+  - The newest VM is selected by the South African date and time in the VM name."
+}
+
+load_shared_config() {
+  local root_path="$1"
+
+  load_required_config "$root_path" 'configs/shared/multipass/multipass-shared.conf'
+  require_config_value 'VM_BASE_DIR'
+}
+
+require_command() {
+  local command_name="$1"
+
+  command -v "$command_name" >/dev/null 2>&1 || fail "Required command is missing: $command_name"
+}
+
+load_workspaces() {
+  local base_dir="$1"
+  local candidate_path
+
+  [[ -d "$base_dir" ]] || fail "Missing workspace base directory: $base_dir"
+
+  WORKSPACES=()
+  for candidate_path in "$base_dir"/*; do
+    [[ -d "$candidate_path" ]] || continue
+    WORKSPACES+=("$(basename "$candidate_path")")
+  done
+
+  [[ ${#WORKSPACES[@]} -gt 0 ]] || fail "No workspaces found under: $base_dir"
+}
+
+workspace_exists() {
+  local workspace_name="$1"
+  local candidate_name
+
+  for candidate_name in "${WORKSPACES[@]}"; do
+    [[ "$candidate_name" == "$workspace_name" ]] && return 0
+  done
+
+  return 1
+}
+
+validate_workspace_name() {
+  local workspace_name="$1"
+
+  workspace_exists "$workspace_name" || fail "Unknown workspace: $workspace_name"
+}
+
+print_workspace_options() {
+  local index=1
+  local workspace_name
+
+  printf 'Available workspaces\n'
+  for workspace_name in "${WORKSPACES[@]}"; do
+    printf '%s. %s\n' "$index" "$workspace_name"
+    index=$((index + 1))
+  done
+  printf '\n'
+}
+
+select_workspace_interactively() {
+  local selection
+  local selected_index
+
+  SELECTED_WORKSPACE=''
+
+  while true; do
+    print_workspace_options
+    printf 'Select a workspace, or q to quit: '
+
+    if ! IFS= read -r selection; then
+      print_amber 'WARNING: No selection received. Exiting.'
+      return 1
+    fi
+
+    if [[ "$selection" == 'q' ]]; then
+      return 1
+    fi
+
+    if [[ "$selection" =~ ^[0-9]+$ ]]; then
+      selected_index=$((selection - 1))
+      if (( selected_index >= 0 && selected_index < ${#WORKSPACES[@]} )); then
+        SELECTED_WORKSPACE="${WORKSPACES[$selected_index]}"
+        return 0
+      fi
+    fi
+
+    print_red 'ERROR: Invalid selection.'
+  done
+}
+
+newest_virtual_machine_for_workspace() {
+  local workspace_name="$1"
+  local records_file
+  local line
+  local name_field
+  local timestamp_token=''
+  local newest_token=''
+  local newest_name=''
+  local record_workspace
+
+  records_file="$(mktemp)"
+  if multipass list --format csv > "$records_file"; then
+    :
+  else
+    rm -f "$records_file"
+    fail 'Unable to list Multipass virtual machines.'
+  fi
+
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ -n "$line" ]] || continue
+    [[ "$line" == Name,* ]] && continue
+    IFS=',' read -r name_field _rest <<EOF
+$line
+EOF
+    if [[ "$name_field" =~ ^hermes-agent-[0-9]+-[0-9]+-[0-9]+-([0-9]{8})-([0-9]{6})-(.+)$ ]]; then
+      record_workspace="${BASH_REMATCH[3]}"
+      [[ "$record_workspace" == "$workspace_name" ]] || continue
+      timestamp_token="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+      if [[ -z "$newest_token" || "$timestamp_token" > "$newest_token" ]]; then
+        newest_token="$timestamp_token"
+        newest_name="$name_field"
+      fi
+    fi
+  done < "$records_file"
+  rm -f "$records_file"
+
+  [[ -n "$newest_name" ]] || fail "No Hermes agent virtual machines were found for workspace: $workspace_name"
+  printf '%s\n' "$newest_name"
+}
+
+run_create() {
+  local workspace_name="$1"
+
+  "$SCRIPT_DIR/hermes-agent-vm-create" "$workspace_name"
+}
+
+run_install() {
+  local vm_name="$1"
+
+  "$SCRIPT_DIR/hermes-agent-vm-install" "$vm_name"
+}
+
+main() {
+  local root_path
+  local workspace_name=''
+  local vm_name
+
+  if [[ "${1-}" == '--help' ]]; then
+    show_usage
+  fi
+
+  if [[ $# -gt 1 || "${1-}" == -* ]]; then
+    fail 'hermes-agent-vm-bootstrap takes either no arguments, one workspace argument, or --help.'
+  fi
+
+  root_path="$(repo_root_from_script_path "$SCRIPT_PATH")"
+  load_shared_config "$root_path"
+  require_command multipass
+  load_workspaces "$VM_BASE_DIR"
+
+  if [[ $# -eq 1 ]]; then
+    workspace_name="$1"
+    validate_workspace_name "$workspace_name"
+  else
+    if ! select_workspace_interactively; then
+      return 0
+    fi
+    workspace_name="$SELECTED_WORKSPACE"
+  fi
+
+  run_create "$workspace_name"
+  vm_name="$(newest_virtual_machine_for_workspace "$workspace_name")"
+  run_install "$vm_name"
+}
+
+main "$@"

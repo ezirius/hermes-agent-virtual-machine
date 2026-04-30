@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+# Create a Hermes agent virtual machine with the shared Multipass defaults.
+
+set -euo pipefail
+
+SCRIPT_PATH="${BASH_SOURCE[0]}"
+SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/../../../libs/shared/shared/common.sh"
+
+WORKSPACES=()
+SELECTED_WORKSPACE=''
+
+show_usage() {
+  show_help "Usage: $(basename "$0") [workspace]
+
+Create a Hermes agent virtual machine with the pinned Multipass settings.
+
+Arguments:
+  workspace   Optional workspace directory name under the configured base directory.
+              If omitted, the script prompts for a selection.
+
+Options:
+  --help      Show this help message and exit.
+
+Notes:
+  - Select a workspace, or q to quit:
+  - Workspace names come from the immediate child directories under VM_BASE_DIR.
+  - The mounted host directory is treated as the persistent Hermes state root."
+}
+
+load_shared_config() {
+  local root_path="$1"
+
+  load_required_config "$root_path" 'configs/shared/multipass/multipass-shared.conf'
+  require_config_value 'HERMES_AGENT_VERSION'
+  require_config_value 'HERMES_AGENT_RELEASE_TAG'
+  require_config_value 'UBUNTU_RELEASE'
+  require_config_value 'UBUNTU_LTS_RELEASE_API_URL'
+  require_numeric_config_value 'UBUNTU_LTS_RELEASE_CONNECT_TIMEOUT_SECONDS'
+  require_numeric_config_value 'UBUNTU_LTS_RELEASE_MAX_TIMEOUT_SECONDS'
+  require_config_value 'VM_CPUS'
+  require_config_value 'VM_MEMORY'
+  require_config_value 'VM_DISK'
+  require_config_value 'VM_BASE_DIR'
+  require_config_value 'VM_MOUNT_SUBDIR'
+  require_config_value 'VM_GUEST_MOUNT_PATH'
+  require_config_value 'VM_DOCUMENTS_MOUNT_SUBDIR'
+  require_config_value 'VM_DOCUMENTS_GUEST_MOUNT_PATH'
+  require_config_value 'VM_USERNAME'
+  require_config_value 'VM_HOME_DIR'
+}
+
+require_command() {
+  local command_name="$1"
+
+  command -v "$command_name" >/dev/null 2>&1 || fail "Required command is missing: $command_name"
+}
+
+load_workspaces() {
+  local base_dir="$1"
+  local candidate_path
+
+  [[ -d "$base_dir" ]] || fail "Missing workspace base directory: $base_dir"
+
+  WORKSPACES=()
+  for candidate_path in "$base_dir"/*; do
+    [[ -d "$candidate_path" ]] || continue
+    WORKSPACES+=("$(basename "$candidate_path")")
+  done
+
+  [[ ${#WORKSPACES[@]} -gt 0 ]] || fail "No workspaces found under: $base_dir"
+}
+
+workspace_exists() {
+  local workspace_name="$1"
+  local candidate_name
+
+  for candidate_name in "${WORKSPACES[@]}"; do
+    [[ "$candidate_name" == "$workspace_name" ]] && return 0
+  done
+
+  return 1
+}
+
+validate_workspace_name() {
+  local workspace_name="$1"
+
+  workspace_exists "$workspace_name" || fail "Unknown workspace: $workspace_name"
+}
+
+ensure_workspace_mount_directory() {
+  local workspace_name="$1"
+  local mount_source
+  local mount_label="$2"
+
+  mount_source="$3"
+  if [[ -d "$mount_source" ]]; then
+    return 0
+  fi
+
+  print_amber "Creating workspace $mount_label mount directory: $mount_source"
+  mkdir -p "$mount_source"
+}
+
+print_workspace_options() {
+  local index=1
+  local workspace_name
+
+  printf 'Available workspaces\n'
+  for workspace_name in "${WORKSPACES[@]}"; do
+    printf '%s. %s\n' "$index" "$workspace_name"
+    index=$((index + 1))
+  done
+  printf '\n'
+}
+
+select_workspace_interactively() {
+  local selection
+  local selected_index
+
+  SELECTED_WORKSPACE=''
+
+  while true; do
+    print_workspace_options
+    printf 'Select a workspace, or q to quit: '
+
+    if ! IFS= read -r selection; then
+      print_amber 'WARNING: No selection received. Exiting.'
+      return 1
+    fi
+
+    if [[ "$selection" == 'q' ]]; then
+      return 1
+    fi
+
+    if [[ "$selection" =~ ^[0-9]+$ ]]; then
+      selected_index=$((selection - 1))
+      if (( selected_index >= 0 && selected_index < ${#WORKSPACES[@]} )); then
+        SELECTED_WORKSPACE="${WORKSPACES[$selected_index]}"
+        return 0
+      fi
+    fi
+
+    print_red 'ERROR: Invalid selection.'
+  done
+}
+
+create_virtual_machine() {
+  local workspace_name="$1"
+  local version_token
+  local instance_name
+  local home_mount_source
+  local documents_mount_source
+
+  version_token="$(normalize_name "$HERMES_AGENT_VERSION")"
+  instance_name="hermes-agent-$version_token-$(current_sa_date)-$(current_sa_time)-$workspace_name"
+  home_mount_source="$VM_BASE_DIR/$workspace_name/$VM_MOUNT_SUBDIR:$VM_GUEST_MOUNT_PATH"
+  documents_mount_source="$VM_BASE_DIR/$workspace_name/$VM_DOCUMENTS_MOUNT_SUBDIR:$VM_DOCUMENTS_GUEST_MOUNT_PATH"
+
+  multipass launch "$UBUNTU_RELEASE" \
+    --name "$instance_name" \
+    --cpus "$VM_CPUS" \
+    --memory "$VM_MEMORY" \
+    --disk "$VM_DISK" \
+    --mount "$home_mount_source" \
+    --mount "$documents_mount_source"
+
+  print_green "Created VM $instance_name"
+}
+
+main() {
+  local root_path
+  local workspace_name=''
+
+  if [[ "${1-}" == '--help' ]]; then
+    show_usage
+  fi
+
+  if [[ $# -gt 1 || "${1-}" == -* ]]; then
+    fail 'hermes-agent-vm-create takes either no arguments, one workspace argument, or --help.'
+  fi
+
+  root_path="$(repo_root_from_script_path "$SCRIPT_PATH")"
+  load_shared_config "$root_path"
+  warn_if_pinned_ubuntu_lts_release_is_stale
+  require_command multipass
+  load_workspaces "$VM_BASE_DIR"
+
+  if [[ $# -eq 1 ]]; then
+    workspace_name="$1"
+    validate_workspace_name "$workspace_name"
+  else
+    if ! select_workspace_interactively; then
+      return 0
+    fi
+    workspace_name="$SELECTED_WORKSPACE"
+  fi
+
+  ensure_workspace_mount_directory "$workspace_name" 'home' "$VM_BASE_DIR/$workspace_name/$VM_MOUNT_SUBDIR"
+  ensure_workspace_mount_directory "$workspace_name" 'documents' "$VM_BASE_DIR/$workspace_name/$VM_DOCUMENTS_MOUNT_SUBDIR"
+  create_virtual_machine "$workspace_name"
+}
+
+main "$@"
