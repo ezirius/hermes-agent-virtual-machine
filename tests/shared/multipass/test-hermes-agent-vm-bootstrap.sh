@@ -370,15 +370,14 @@ write_shared_config() {
     'VM_MEMORY=1G' \
     'VM_DISK=5G' \
     "VM_BASE_DIR=$base_dir" \
-    'VM_MOUNT_SUBDIR=hermes-agent-home' \
-    'VM_GUEST_MOUNT_PATH=/home/ubuntu/.hermes' \
+    '# VM_MOUNT_SUBDIR=hermes-agent-home' \
+    '# VM_GUEST_MOUNT_PATH=/home/ubuntu/.hermes' \
     'VM_DOCUMENTS_MOUNT_SUBDIR=hermes-agent-documents' \
     'VM_DOCUMENTS_GUEST_MOUNT_PATH=/home/ubuntu/documents' \
     'VM_USERNAME=ubuntu' \
     'VM_HOME_DIR=/home/ubuntu' \
     'HERMES_HOME_DIR=/home/ubuntu/.hermes' \
     'HERMES_REPO_DIR=/home/ubuntu/hermes-agent' \
-    'HERMES_SESSIONS_DIR=/home/ubuntu/.local/state/hermes/sessions' \
     'VM_EXEC_READY_MAX_ATTEMPTS=4' \
     'VM_EXEC_READY_SLEEP_SECONDS=0' \
     "VM_APT_PREREQUISITES='git curl ca-certificates'" \
@@ -482,7 +481,8 @@ test_fails_when_workspace_argument_is_invalid() {
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
   setup_vm_state "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home" "$base_dir/ezirius/hermes-agent-documents"
+  mkdir -p "$base_dir/ezirius"
+  mkdir -p "$base_dir/ezirius/hermes-agent-documents"
   write_shared_config "$temp_dir" "$base_dir"
 
   if run_in_fake_repo "$temp_dir" "$output_file" unknown; then
@@ -501,7 +501,8 @@ test_lists_workspaces_and_quits_on_q() {
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
   setup_vm_state "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home" "$base_dir/ezirius/hermes-agent-documents" "$base_dir/nala/hermes-agent-home" "$base_dir/nala/hermes-agent-documents"
+  mkdir -p "$base_dir/ezirius" "$base_dir/nala"
+  mkdir -p "$base_dir/ezirius/hermes-agent-documents" "$base_dir/nala/hermes-agent-documents"
   write_shared_config "$temp_dir" "$base_dir"
 
   if ! printf 'q\n' | TEST_STATE_DIR="$temp_dir/state" PATH="$temp_dir/fake-bin:/usr/bin:/bin:/usr/sbin:/sbin" "$temp_dir/scripts/shared/multipass/hermes-agent-vm-bootstrap" > "$output_file" 2>&1; then
@@ -525,7 +526,7 @@ test_exits_cleanly_on_eof() {
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
   setup_vm_state "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home"
+  mkdir -p "$base_dir/ezirius"
   write_shared_config "$temp_dir" "$base_dir"
 
   if ! PATH="$temp_dir/fake-bin:/usr/bin:/bin:/usr/sbin:/sbin" TEST_STATE_DIR="$temp_dir/state" "$temp_dir/scripts/shared/multipass/hermes-agent-vm-bootstrap" < /dev/null > "$output_file" 2>&1; then
@@ -546,8 +547,8 @@ test_reprompts_and_bootstraps_selected_workspace() {
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
   setup_vm_state "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home" "$base_dir/nala/hermes-agent-home"
-  mkdir -p "$temp_dir/state/workspaces/ezirius/hermes-agent-home" "$temp_dir/state/workspaces/nala/hermes-agent-home"
+  mkdir -p "$base_dir/ezirius" "$base_dir/nala"
+  # mkdir -p "$temp_dir/state/workspaces/ezirius/hermes-agent-home" "$temp_dir/state/workspaces/nala/hermes-agent-home"
   write_shared_config "$temp_dir" "$base_dir"
 
   if ! printf '99\n1\n' | TEST_STATE_DIR="$temp_dir/state" PATH="$temp_dir/fake-bin:/usr/bin:/bin:/usr/sbin:/sbin" "$temp_dir/scripts/shared/multipass/hermes-agent-vm-bootstrap" > "$output_file" 2>&1; then
@@ -578,8 +579,8 @@ test_uses_newest_vm_name_for_selected_workspace_only() {
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
   setup_vm_state "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home" "$base_dir/nala/hermes-agent-home"
-  mkdir -p "$temp_dir/state/workspaces/ezirius/hermes-agent-home" "$temp_dir/state/workspaces/nala/hermes-agent-home"
+  mkdir -p "$base_dir/ezirius" "$base_dir/nala"
+  # mkdir -p "$temp_dir/state/workspaces/ezirius/hermes-agent-home" "$temp_dir/state/workspaces/nala/hermes-agent-home"
   write_shared_config "$temp_dir" "$base_dir"
 
   if ! run_in_fake_repo "$temp_dir" "$output_file" ezirius; then

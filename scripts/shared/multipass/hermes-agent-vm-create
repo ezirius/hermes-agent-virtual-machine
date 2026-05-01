@@ -43,8 +43,8 @@ load_shared_config() {
   require_config_value 'VM_MEMORY'
   require_config_value 'VM_DISK'
   require_config_value 'VM_BASE_DIR'
-  require_config_value 'VM_MOUNT_SUBDIR'
-  require_config_value 'VM_GUEST_MOUNT_PATH'
+  # require_config_value 'VM_MOUNT_SUBDIR'
+  # require_config_value 'VM_GUEST_MOUNT_PATH'
   require_config_value 'VM_DOCUMENTS_MOUNT_SUBDIR'
   require_config_value 'VM_DOCUMENTS_GUEST_MOUNT_PATH'
   require_config_value 'VM_USERNAME'
@@ -70,6 +70,14 @@ load_workspaces() {
   done
 
   [[ ${#WORKSPACES[@]} -gt 0 ]] || fail "No workspaces found under: $base_dir"
+
+  candidate_path="$(mktemp)"
+  printf '%s\n' "${WORKSPACES[@]}" | sort > "$candidate_path"
+  WORKSPACES=()
+  while IFS= read -r workspace_name || [[ -n "$workspace_name" ]]; do
+    WORKSPACES+=("$workspace_name")
+  done < "$candidate_path"
+  rm -f "$candidate_path"
 }
 
 workspace_exists() {
@@ -150,21 +158,31 @@ create_virtual_machine() {
   local workspace_name="$1"
   local version_token
   local instance_name
-  local home_mount_source
+  # local home_mount_source
   local documents_mount_source
 
   version_token="$(normalize_name "$HERMES_AGENT_VERSION")"
   instance_name="hermes-agent-$version_token-$(current_sa_date)-$(current_sa_time)-$workspace_name"
-  home_mount_source="$VM_BASE_DIR/$workspace_name/$VM_MOUNT_SUBDIR:$VM_GUEST_MOUNT_PATH"
-  documents_mount_source="$VM_BASE_DIR/$workspace_name/$VM_DOCUMENTS_MOUNT_SUBDIR:$VM_DOCUMENTS_GUEST_MOUNT_PATH"
+  # home_mount_source="$VM_BASE_DIR/$workspace_name/$VM_MOUNT_SUBDIR"
+  documents_mount_source="$VM_BASE_DIR/$workspace_name/$VM_DOCUMENTS_MOUNT_SUBDIR"
 
   multipass launch "$UBUNTU_RELEASE" \
     --name "$instance_name" \
     --cpus "$VM_CPUS" \
     --memory "$VM_MEMORY" \
-    --disk "$VM_DISK" \
-    --mount "$home_mount_source" \
-    --mount "$documents_mount_source"
+    --disk "$VM_DISK"
+
+  print_amber "Stopping virtual machine for native mounts: $instance_name"
+  multipass stop "$instance_name"
+
+  # print_amber "Mounting workspace home directory natively: $home_mount_source -> $VM_GUEST_MOUNT_PATH"
+  # multipass mount --type=native "$home_mount_source" "$instance_name:$VM_GUEST_MOUNT_PATH"
+
+  print_amber "Mounting workspace documents directory natively: $documents_mount_source -> $VM_DOCUMENTS_GUEST_MOUNT_PATH"
+  multipass mount --type=native "$documents_mount_source" "$instance_name:$VM_DOCUMENTS_GUEST_MOUNT_PATH"
+
+  print_amber "Starting virtual machine after native mounts: $instance_name"
+  multipass start "$instance_name"
 
   print_green "Created VM $instance_name"
 }
@@ -197,7 +215,7 @@ main() {
     workspace_name="$SELECTED_WORKSPACE"
   fi
 
-  ensure_workspace_mount_directory "$workspace_name" 'home' "$VM_BASE_DIR/$workspace_name/$VM_MOUNT_SUBDIR"
+  # ensure_workspace_mount_directory "$workspace_name" 'home' "$VM_BASE_DIR/$workspace_name/$VM_MOUNT_SUBDIR"
   ensure_workspace_mount_directory "$workspace_name" 'documents' "$VM_BASE_DIR/$workspace_name/$VM_DOCUMENTS_MOUNT_SUBDIR"
   create_virtual_machine "$workspace_name"
 }

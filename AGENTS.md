@@ -98,12 +98,13 @@ This script currently:
 11. re-prompts after invalid interactive selection
 12. exits cleanly when the user selects `q`
 13. exits cleanly on EOF with a warning
-14. creates `<workspace>/<VM_MOUNT_SUBDIR>` when it is missing
+<!-- 14. creates `<workspace>/<VM_MOUNT_SUBDIR>` when it is missing -->
 15. creates `<workspace>/<VM_DOCUMENTS_MOUNT_SUBDIR>` when it is missing
 16. names the instance as `hermes-agent-<normalized-semver>-<date>-<time>-<workspace>`
 17. launches Multipass with the pinned Ubuntu release, CPU, memory, and disk
 18. stops the new VM before attaching the workspace mounts
-19. attaches both configured workspace mount paths with explicit native Multipass mounts
+<!-- 19. attaches both configured workspace mount paths with explicit native Multipass mounts -->
+19. attaches the configured workspace documents mount path with an explicit native Multipass mount
 20. starts the VM again after the native mounts are in place
 
 ### `scripts/shared/multipass/hermes-agent-vm-install`
@@ -120,7 +121,8 @@ This script currently:
 8. shows global numeric selection with `|`-separated state labels
 9. checks the latest Hermes Agent release best-effort and warns when the pinned version is stale
 10. starts a selected stopped or suspended VM automatically
-11. validates that the selected VM mount target matches `VM_GUEST_MOUNT_PATH`
+<!-- 11. validates that the selected VM mount target matches `VM_GUEST_MOUNT_PATH` -->
+11. the previous VM mount-target validation is intentionally disabled for now
 12. ensures `~/.hermes` exists as a directory inside the VM
 13. uses the mounted `~/.hermes` path directly as the Hermes home
 14. waits for exec readiness with bounded retries and per-attempt output
@@ -129,7 +131,6 @@ This script currently:
 17. checks each configured Brew package individually and installs only missing packages
 18. validates that `HERMES_INSTALL_URL`, `HERMES_AGENT_VERSION`, and `HERMES_AGENT_RELEASE_TAG` describe the same target, with `main` allowed only when all three values are explicitly in main mode
 19. passes `HERMES_HOME_DIR` as Hermes home state and `HERMES_REPO_DIR` as the cloned checkout path, rejecting any checkout path under `HERMES_HOME_DIR`
-20. keeps `~/.hermes/sessions` as a managed symlink to `HERMES_SESSIONS_DIR`, migrating an existing directory into VM-local state, fixing wrong symlinks, and failing clearly on non-empty merge collisions
 21. installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the configured installer URL and matching branch for the cloned checkout
 22. verifies that Hermes dashboard support is available after the install completes and fails clearly if the installed environment lacks the required dashboard dependencies
 23. delegates to the upstream Hermes installer as-is
@@ -166,7 +167,8 @@ This script currently:
 7. shows global numeric selection with `|`-separated state labels
 8. starts a selected stopped or suspended VM automatically
 9. waits for exec readiness with bounded retries and per-attempt output
-10. validates that the selected VM mount target matches `VM_GUEST_MOUNT_PATH`
+<!-- 10. validates that the selected VM mount target matches `VM_GUEST_MOUNT_PATH` -->
+10. the previous VM mount-target validation is intentionally disabled for now
 11. checks the Hermes gateway with `hermes gateway status` and parses the real gateway state from the status output
 12. uses `hermes gateway start` only when a real gateway service is installed; otherwise it falls back to background `hermes gateway run`
 13. derives the dashboard port from the base port plus the configured workspace offset
@@ -190,7 +192,8 @@ This script currently:
 7. sorts virtual machines newest to oldest within each workspace
 8. starts a selected stopped or suspended VM automatically
 9. waits for exec readiness with bounded retries and per-attempt output
-10. validates that the selected VM mount target matches `VM_GUEST_MOUNT_PATH`
+<!-- 10. validates that the selected VM mount target matches `VM_GUEST_MOUNT_PATH` -->
+10. the previous VM mount-target validation is intentionally disabled for now
 11. opens `nu` when no command is provided, falling back to Brew shellenv when Nushell is installed but not already on `PATH`
 12. runs one explicit command plus all remaining arguments inside the selected VM when a command is provided
 
@@ -207,7 +210,7 @@ It is the right place for:
 - shared workspace base directory
 - shared mount subdirectory and guest mount path
 - VM username and home path
-- Hermes home-state, repo-checkout, and sessions-state paths
+-- Hermes home-state and repo-checkout paths
 - dashboard base port and workspace dashboard offsets
 - apt prerequisite packages
 - optional Brew-managed packages

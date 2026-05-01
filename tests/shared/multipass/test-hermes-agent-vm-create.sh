@@ -184,15 +184,12 @@ write_shared_config() {
     'VM_MEMORY=1G' \
     'VM_DISK=5G' \
     "VM_BASE_DIR=$base_dir" \
-    'VM_MOUNT_SUBDIR=hermes-agent-home' \
-    'VM_GUEST_MOUNT_PATH=/home/ubuntu/.hermes-agent-home' \
+    '# VM_MOUNT_SUBDIR=hermes-agent-home' \
+    '# VM_GUEST_MOUNT_PATH=/home/ubuntu/.hermes' \
     'VM_DOCUMENTS_MOUNT_SUBDIR=hermes-agent-documents' \
     'VM_DOCUMENTS_GUEST_MOUNT_PATH=/home/ubuntu/documents' \
     'VM_USERNAME=ubuntu' \
     'VM_HOME_DIR=/home/ubuntu' \
-    'HERMES_PERSIST_ROOT=/home/ubuntu/.hermes-agent-home' \
-    'HERMES_STATE_DIRNAME=.hermes' \
-    'HERMES_LINK_PATH=/home/ubuntu/.hermes' \
     "VM_APT_PREREQUISITES='git curl ca-certificates'" \
     "VM_BREW_PACKAGES='nushell'" \
     "VM_HOME_EMPTY_IGNORE_NAMES='.DS_Store .localized'" > "$temp_dir/configs/shared/multipass/multipass-shared.conf"
@@ -289,6 +286,9 @@ test_fails_when_required_config_value_is_missing() {
   assert_contains "$output_file" 'ERROR: Missing required config value: VM_GUEST_MOUNT_PATH' 'reports the missing config key'
 }
 
+# Home-mount config validation is intentionally disabled for now.
+# test_fails_when_required_config_value_is_missing
+
 test_fails_when_workspace_argument_is_invalid() {
   local temp_dir output_file base_dir
   temp_dir="$(mktemp -d)"
@@ -297,7 +297,8 @@ test_fails_when_workspace_argument_is_invalid() {
   trap 'rm -rf "$temp_dir"' RETURN
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home" "$base_dir/ezirius/hermes-agent-documents"
+  mkdir -p "$base_dir/ezirius"
+  mkdir -p "$base_dir/ezirius/hermes-agent-documents"
   write_shared_config "$temp_dir" "$base_dir"
 
   if run_in_fake_repo "$temp_dir" "$output_file" unknown; then
@@ -324,9 +325,9 @@ test_creates_home_mount_directory_when_missing() {
     fail 'hermes-agent-vm-create should create the host mount directories when they are missing'
   fi
 
-  assert_contains "$output_file" 'Creating workspace home mount directory:' 'reports home directory creation before launch'
+  # assert_contains "$output_file" 'Creating workspace home mount directory:' 'reports home directory creation before launch'
   assert_contains "$output_file" 'Creating workspace documents mount directory:' 'reports documents directory creation before launch'
-  [[ -d "$base_dir/ezirius/hermes-agent-home" ]] || fail 'hermes-agent-vm-create should create the missing home directory'
+  # [[ -d "$base_dir/ezirius/hermes-agent-home" ]] || fail 'hermes-agent-vm-create should create the missing home directory'
   [[ -d "$base_dir/ezirius/hermes-agent-documents" ]] || fail 'hermes-agent-vm-create should create the missing documents directory'
 }
 
@@ -340,7 +341,8 @@ test_lists_workspaces_and_quits_on_q() {
   trap 'rm -rf "$temp_dir"' RETURN
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home" "$base_dir/ezirius/hermes-agent-documents" "$base_dir/nala/hermes-agent-home" "$base_dir/nala/hermes-agent-documents"
+  mkdir -p "$base_dir/ezirius" "$base_dir/nala"
+  mkdir -p "$base_dir/ezirius/hermes-agent-documents" "$base_dir/nala/hermes-agent-documents"
   write_shared_config "$temp_dir" "$base_dir"
 
   if ! printf 'q\n' | TEST_STATE_DIR="$temp_dir/state" PATH="$temp_dir/fake-bin:/usr/bin:/bin:/usr/sbin:/sbin" "$temp_dir/scripts/shared/multipass/hermes-agent-vm-create" > "$output_file" 2>&1; then
@@ -364,7 +366,8 @@ test_reprompts_after_invalid_selection() {
   trap 'rm -rf "$temp_dir"' RETURN
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home" "$base_dir/ezirius/hermes-agent-documents" "$base_dir/nala/hermes-agent-home" "$base_dir/nala/hermes-agent-documents"
+  mkdir -p "$base_dir/ezirius" "$base_dir/nala"
+  mkdir -p "$base_dir/ezirius/hermes-agent-documents" "$base_dir/nala/hermes-agent-documents"
   write_shared_config "$temp_dir" "$base_dir"
 
   if ! printf '99\n1\n' | TEST_STATE_DIR="$temp_dir/state" PATH="$temp_dir/fake-bin:/usr/bin:/bin:/usr/sbin:/sbin" "$temp_dir/scripts/shared/multipass/hermes-agent-vm-create" > "$output_file" 2>&1; then
@@ -384,7 +387,8 @@ test_exits_cleanly_on_eof() {
   trap 'rm -rf "$temp_dir"' RETURN
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home" "$base_dir/ezirius/hermes-agent-documents"
+  mkdir -p "$base_dir/ezirius"
+  mkdir -p "$base_dir/ezirius/hermes-agent-documents"
   write_shared_config "$temp_dir" "$base_dir"
 
   if ! PATH="$temp_dir/fake-bin:/usr/bin:/bin:/usr/sbin:/sbin" "$temp_dir/scripts/shared/multipass/hermes-agent-vm-create" < /dev/null > "$output_file" 2>&1; then
@@ -405,7 +409,8 @@ test_warns_when_newer_ubuntu_lts_release_is_available() {
   trap 'rm -rf "$temp_dir"' RETURN
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home" "$base_dir/ezirius/hermes-agent-documents"
+  mkdir -p "$base_dir/ezirius"
+  mkdir -p "$base_dir/ezirius/hermes-agent-documents"
   write_shared_config "$temp_dir" "$base_dir"
 
   if ! TEST_CURL_LOG="$curl_log" TEST_LATEST_UBUNTU_LTS_RELEASE='26.04' run_in_fake_repo "$temp_dir" "$output_file" ezirius; then
@@ -430,7 +435,7 @@ test_does_not_warn_when_pinned_ubuntu_lts_release_is_current_or_lookup_fails() {
   trap 'rm -rf "$temp_dir"' RETURN
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home"
+  mkdir -p "$base_dir/ezirius"
   write_shared_config "$temp_dir" "$base_dir"
 
   TEST_CURL_LOG="$curl_log" TEST_LATEST_UBUNTU_LTS_RELEASE='24.04.4' run_in_fake_repo "$temp_dir" "$output_file" ezirius
@@ -459,7 +464,7 @@ test_shows_interactive_newer_ubuntu_lts_warning() {
   trap 'rm -rf "$temp_dir"' RETURN
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home"
+  mkdir -p "$base_dir/ezirius"
   write_shared_config "$temp_dir" "$base_dir"
 
   run_with_tty "$output_file" env TEST_STATE_DIR="$temp_dir/state" TEST_CURL_LOG="$curl_log" TEST_LATEST_UBUNTU_LTS_RELEASE='26.04' PATH="$temp_dir/fake-bin:/usr/bin:/bin:/usr/sbin:/sbin" "$temp_dir/scripts/shared/multipass/hermes-agent-vm-create" ezirius
@@ -468,18 +473,19 @@ test_shows_interactive_newer_ubuntu_lts_warning() {
   assert_contains "$output_file" 'Press any key to continue...' 'pauses for acknowledgement when stdin and stderr are terminals'
 }
 
-test_launches_with_pinned_config_and_hermes_persistence_mount() {
+test_launches_with_pinned_config_and_native_mounts() {
   local temp_dir output_file base_dir expected_home_mount expected_documents_mount
   temp_dir="$(mktemp -d)"
   output_file="$temp_dir/output.log"
   base_dir="$temp_dir/workspaces"
-  expected_home_mount="$base_dir/ezirius/hermes-agent-home:/home/ubuntu/.hermes-agent-home"
-  expected_documents_mount="$base_dir/ezirius/hermes-agent-documents:/home/ubuntu/documents"
+  # expected_home_mount="$base_dir/ezirius/hermes-agent-home hermes-agent-0-11-0-20260428-181134-ezirius:/home/ubuntu/.hermes"
+  expected_documents_mount="$base_dir/ezirius/hermes-agent-documents hermes-agent-0-11-0-20260428-181134-ezirius:/home/ubuntu/documents"
   mkdir -p "$temp_dir/state"
   trap 'rm -rf "$temp_dir"' RETURN
   make_fake_repo "$temp_dir"
   setup_common_stubs "$temp_dir"
-  mkdir -p "$base_dir/ezirius/hermes-agent-home" "$base_dir/ezirius/hermes-agent-documents"
+  mkdir -p "$base_dir/ezirius"
+  mkdir -p "$base_dir/ezirius/hermes-agent-documents"
   write_shared_config "$temp_dir" "$base_dir"
 
   if ! run_in_fake_repo "$temp_dir" "$output_file" ezirius; then
@@ -492,8 +498,11 @@ test_launches_with_pinned_config_and_hermes_persistence_mount() {
   assert_contains "$temp_dir/state/multipass.log" '--cpus 1' 'uses the pinned CPU count'
   assert_contains "$temp_dir/state/multipass.log" '--memory 1G' 'uses the pinned memory value'
   assert_contains "$temp_dir/state/multipass.log" '--disk 5G' 'uses the pinned disk value'
-  assert_contains "$temp_dir/state/multipass.log" "--mount $expected_home_mount" 'mounts the selected workspace Hermes persistence directory'
-  assert_contains "$temp_dir/state/multipass.log" "--mount $expected_documents_mount" 'mounts the selected workspace documents directory'
+  assert_not_contains "$temp_dir/state/multipass.log" '--mount ' 'does not use launch-time mounts'
+  assert_contains "$temp_dir/state/multipass.log" 'stop hermes-agent-0-11-0-20260428-181134-ezirius' 'stops the VM before attaching native mounts'
+  # assert_contains "$temp_dir/state/multipass.log" "mount --type=native $expected_home_mount" 'attaches the selected workspace Hermes persistence directory as a native mount'
+  assert_contains "$temp_dir/state/multipass.log" "mount --type=native $expected_documents_mount" 'attaches the selected workspace documents directory as a native mount'
+  assert_contains "$temp_dir/state/multipass.log" 'start hermes-agent-0-11-0-20260428-181134-ezirius' 'starts the VM again after attaching native mounts'
   assert_contains "$output_file" 'Created VM hermes-agent-0-11-0-20260428-181134-ezirius' 'reports successful VM creation'
 }
 
@@ -507,7 +516,7 @@ test_help_output
 test_rejects_dash_h
 test_rejects_extra_arguments
 test_fails_when_config_is_missing
-test_fails_when_required_config_value_is_missing
+# test_fails_when_required_config_value_is_missing
 test_warns_when_newer_ubuntu_lts_release_is_available
 test_does_not_warn_when_pinned_ubuntu_lts_release_is_current_or_lookup_fails
 test_shows_interactive_newer_ubuntu_lts_warning
@@ -516,7 +525,7 @@ test_creates_home_mount_directory_when_missing
 test_lists_workspaces_and_quits_on_q
 test_reprompts_after_invalid_selection
 test_exits_cleanly_on_eof
-test_launches_with_pinned_config_and_hermes_persistence_mount
+test_launches_with_pinned_config_and_native_mounts
 test_documentation_headers
 
 printf 'PASS: tests/shared/multipass/test-hermes-agent-vm-create.sh\n'

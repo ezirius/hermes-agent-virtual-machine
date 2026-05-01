@@ -142,7 +142,7 @@ case "$1" in
     log_call "$*"
     vm_name="$2"
     printf 'Name:           %s\n' "$vm_name"
-    printf 'Mounts:         /host/%s/hermes-agent-home => /home/ubuntu/.hermes-agent-home\n' "$vm_name"
+    # printf 'Mounts:         /host/%s/hermes-agent-home => /home/ubuntu/.hermes\n' "$vm_name"
     ;;
   exec)
     vm_name="$2"
@@ -242,14 +242,13 @@ VM_CPUS=2
 VM_MEMORY=1.5GiB
 VM_DISK=12.5GiB
 VM_BASE_DIR=$base_dir
-VM_MOUNT_SUBDIR=hermes-agent-home
-VM_GUEST_MOUNT_PATH=/home/ubuntu/.hermes-agent-home
+# VM_MOUNT_SUBDIR=hermes-agent-home
+# VM_GUEST_MOUNT_PATH=/home/ubuntu/.hermes
 VM_DOCUMENTS_MOUNT_SUBDIR=hermes-agent-documents
 VM_DOCUMENTS_GUEST_MOUNT_PATH=/home/ubuntu/documents
 VM_USERNAME=ubuntu
 VM_HOME_DIR=/home/ubuntu
 HERMES_HOME_DIR=/home/ubuntu/.hermes
-HERMES_PERSIST_ROOT=/home/ubuntu/.hermes-agent-home/.hermes
 HERMES_PERSIST_FILES='.env config.yaml SOUL.md AGENTS.md auth.json'
 HERMES_PERSIST_DIRS='cron sessions logs pairing hooks image_cache audio_cache memories skills whatsapp'
 VM_EXEC_READY_MAX_ATTEMPTS=3

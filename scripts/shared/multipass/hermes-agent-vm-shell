@@ -30,7 +30,7 @@ load_shared_config() {
   local root_path="$1"
 
   load_required_config "$root_path" 'configs/shared/multipass/multipass-shared.conf'
-  require_config_value 'VM_GUEST_MOUNT_PATH'
+  # require_config_value 'VM_GUEST_MOUNT_PATH'
   require_config_value 'VM_EXEC_READY_MAX_ATTEMPTS'
   require_numeric_config_value 'VM_EXEC_READY_MAX_ATTEMPTS'
   require_config_value 'VM_EXEC_READY_SLEEP_SECONDS'
@@ -219,25 +219,25 @@ virtual_machine_state() {
   printf '%s\n' "${record##*|}"
 }
 
-validate_virtual_machine_mount_target() {
-  local vm_name="$1"
-  local info_file
-  local mount_target
-
-  info_file="$(mktemp)"
-  if multipass info "$vm_name" > "$info_file" 2>&1; then
-    :
-  else
-    rm -f "$info_file"
-    fail "Unable to inspect virtual machine: $vm_name"
-  fi
-
-  mount_target="$(grep ' => ' "$info_file" | sed -E 's/^.* => //' | sed -n '1p')"
-  rm -f "$info_file"
-
-  [[ -n "$mount_target" ]] || fail "Unable to resolve virtual machine mount target: $vm_name"
-  [[ "$mount_target" == "$VM_GUEST_MOUNT_PATH" ]] || fail "Unsupported virtual machine mount target for $vm_name: $mount_target"
-}
+# validate_virtual_machine_mount_target() {
+#   local vm_name="$1"
+#   local info_file
+#   local mount_target
+#
+#   info_file="$(mktemp)"
+#   if multipass info "$vm_name" > "$info_file" 2>&1; then
+#     :
+#   else
+#     rm -f "$info_file"
+#     fail "Unable to inspect virtual machine: $vm_name"
+#   fi
+#
+#   mount_target="$(grep ' => ' "$info_file" | sed -E 's/^.* => //' | sed -n '1p')"
+#   rm -f "$info_file"
+#
+#   [[ -n "$mount_target" ]] || fail "Unable to resolve virtual machine mount target: $vm_name"
+#   [[ "$mount_target" == "$VM_GUEST_MOUNT_PATH" ]] || fail "Unsupported virtual machine mount target for $vm_name: $mount_target"
+# }
 
 ensure_virtual_machine_running() {
   local vm_name="$1"
@@ -333,7 +333,7 @@ main() {
   vm_state="$(virtual_machine_state "$vm_name")"
   ensure_virtual_machine_running "$vm_name" "$vm_state"
   wait_for_vm_exec_ready "$vm_name"
-  validate_virtual_machine_mount_target "$vm_name"
+  # validate_virtual_machine_mount_target "$vm_name"
   if (( ${#command_parts[@]} > 0 )); then
     open_shell_or_run_command "$vm_name" "${command_parts[@]}"
   else

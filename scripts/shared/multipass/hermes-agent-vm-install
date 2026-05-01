@@ -34,12 +34,11 @@ load_shared_config() {
   local root_path="$1"
 
   load_required_config "$root_path" 'configs/shared/multipass/multipass-shared.conf'
-  require_config_value 'VM_GUEST_MOUNT_PATH'
+  # require_config_value 'VM_GUEST_MOUNT_PATH'
   require_config_value 'VM_HOME_DIR'
   require_config_value 'VM_APT_PREREQUISITES'
   require_config_value 'HERMES_HOME_DIR'
   require_config_value 'HERMES_REPO_DIR'
-  require_config_value 'HERMES_SESSIONS_DIR'
   require_config_value 'VM_EXEC_READY_MAX_ATTEMPTS'
   require_config_value 'VM_EXEC_READY_SLEEP_SECONDS'
   require_config_value 'HERMES_AGENT_VERSION'
@@ -116,25 +115,25 @@ wait_for_vm_exec_ready() {
   fail "Virtual machine did not become exec-ready: $vm_name"
 }
 
-validate_virtual_machine_mount_target() {
-  local vm_name="$1"
-  local info_file
-  local mount_target
-
-  info_file="$(mktemp)"
-  if multipass info "$vm_name" > "$info_file" 2>&1; then
-    :
-  else
-    rm -f "$info_file"
-    fail "Unable to inspect virtual machine: $vm_name"
-  fi
-
-  mount_target="$(grep ' => ' "$info_file" | sed -E 's/^.* => //' | sed -n '1p')"
-  rm -f "$info_file"
-
-  [[ -n "$mount_target" ]] || fail "Unable to resolve virtual machine mount target: $vm_name"
-  [[ "$mount_target" == "$VM_GUEST_MOUNT_PATH" ]] || fail "Unsupported virtual machine mount target for $vm_name: $mount_target"
-}
+# validate_virtual_machine_mount_target() {
+#   local vm_name="$1"
+#   local info_file
+#   local mount_target
+#
+#   info_file="$(mktemp)"
+#   if multipass info "$vm_name" > "$info_file" 2>&1; then
+#     :
+#   else
+#     rm -f "$info_file"
+#     fail "Unable to inspect virtual machine: $vm_name"
+#   fi
+#
+#   mount_target="$(grep ' => ' "$info_file" | sed -E 's/^.* => //' | sed -n '1p')"
+#   rm -f "$info_file"
+#
+#   [[ -n "$mount_target" ]] || fail "Unable to resolve virtual machine mount target: $vm_name"
+#   [[ "$mount_target" == "$VM_GUEST_MOUNT_PATH" ]] || fail "Unsupported virtual machine mount target for $vm_name: $mount_target"
+# }
 
 matching_vm_record() {
   local vm_name="$1"
@@ -303,81 +302,6 @@ fi
 mkdir -p $quoted_home_dir"
 }
 
-ensure_hermes_sessions_link() {
-  local vm_name="$1"
-  local quoted_home_dir
-  local quoted_sessions_dir
-  local stderr_file
-  local status
-
-  quoted_home_dir="$(shell_quote "$HERMES_HOME_DIR")"
-  quoted_sessions_dir="$(shell_quote "$HERMES_SESSIONS_DIR")"
-  stderr_file="$(mktemp)"
-  set +e
-  multipass exec "$vm_name" -- bash -lc "# ensure_hermes_sessions_link
-home_dir=$quoted_home_dir
-sessions_dir=$quoted_sessions_dir
-sessions_link=\"\$home_dir/sessions\"
-sessions_parent=\"\${sessions_dir%/*}\"
-
-mkdir -p \"\$sessions_parent\"
-
-if [[ -L \"\$sessions_link\" ]]; then
-  current_target=\"\$(readlink \"\$sessions_link\")\"
-  if [[ \"\$current_target\" != \"\$sessions_dir\" ]]; then
-    mkdir -p \"\$sessions_dir\"
-    rm -f \"\$sessions_link\"
-    ln -s \"\$sessions_dir\" \"\$sessions_link\"
-  fi
-  exit 0
-fi
-
-if [[ -d \"\$sessions_link\" ]]; then
-  if [[ -d \"\$sessions_dir\" ]] && [[ -n \"\$(ls -A \"\$sessions_dir\" 2>/dev/null)\" ]]; then
-    printf 'sessions_collision\n' >&2
-    exit 1
-  fi
-  if [[ -d \"\$sessions_dir\" ]]; then
-    rmdir \"\$sessions_dir\"
-  fi
-  mv \"\$sessions_link\" \"\$sessions_dir\"
-  ln -s \"\$sessions_dir\" \"\$sessions_link\"
-  exit 0
-fi
-
-if [[ -e \"\$sessions_link\" ]]; then
-  printf 'sessions_unexpected_path\n' >&2
-  exit 1
-fi
-
-mkdir -p \"\$sessions_dir\"
-ln -s \"\$sessions_dir\" \"\$sessions_link\"" 2>"$stderr_file"
-  status=$?
-  set -e
-  if [[ "$status" -eq 0 ]]; then
-    rm -f "$stderr_file"
-    return 0
-  fi
-
-  if grep -Fq 'sessions_collision' "$stderr_file"; then
-    rm -f "$stderr_file"
-    fail "Sessions migration would merge $HERMES_HOME_DIR/sessions into non-empty $HERMES_SESSIONS_DIR"
-  fi
-
-  if grep -Fq 'sessions_unexpected_path' "$stderr_file"; then
-    rm -f "$stderr_file"
-    fail "Unexpected sessions path in $vm_name: $HERMES_HOME_DIR/sessions"
-  fi
-
-  if grep -Fq 'ssh connection failed' "$stderr_file"; then
-    rm -f "$stderr_file"
-    fail "Unable to execute commands inside virtual machine: $vm_name"
-  fi
-
-  rm -f "$stderr_file"
-  return "$status"
-}
-
 package_is_installed() {
   local vm_name="$1"
   local package_name="$2"
@@ -472,14 +396,6 @@ validate_hermes_repo_dir() {
   case "$HERMES_REPO_DIR" in
     "$HERMES_HOME_DIR"|"$HERMES_HOME_DIR"/*)
       fail "HERMES_REPO_DIR must not be inside HERMES_HOME_DIR: $HERMES_REPO_DIR"
-      ;;
-  esac
-}
-
-validate_hermes_sessions_dir() {
-  case "$HERMES_SESSIONS_DIR" in
-    "$HERMES_HOME_DIR"|"$HERMES_HOME_DIR"/*)
-      fail "HERMES_SESSIONS_DIR must not be inside HERMES_HOME_DIR: $HERMES_SESSIONS_DIR"
       ;;
   esac
 }
@@ -597,7 +513,6 @@ ensure_hermes_persistence_layout() {
   local vm_name="$1"
 
   ensure_local_hermes_home_dir "$vm_name"
-  ensure_hermes_sessions_link "$vm_name"
 }
 
 main() {
@@ -616,7 +531,6 @@ main() {
   load_shared_config "$root_path"
   validate_hermes_install_target
   validate_hermes_repo_dir
-  validate_hermes_sessions_dir
   if [[ "$HERMES_AGENT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     warn_if_pinned_hermes_agent_version_is_stale
   fi
@@ -634,7 +548,7 @@ main() {
   fi
 
   ensure_virtual_machine_running "$vm_name" "$SELECTED_VM_STATE"
-  validate_virtual_machine_mount_target "$vm_name"
+  # validate_virtual_machine_mount_target "$vm_name"
   wait_for_vm_exec_ready "$vm_name"
   ensure_hermes_persistence_layout "$vm_name"
   install_missing_software "$vm_name"

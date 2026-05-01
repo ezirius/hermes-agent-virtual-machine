@@ -81,12 +81,11 @@ The current pinned values are:
 | `VM_CPUS` | `1` |
 | `VM_MEMORY` | `1G` |
 | `VM_DISK` | `5G` |
-| `VM_MOUNT_SUBDIR` | `hermes-agent-home` |
-| `VM_GUEST_MOUNT_PATH` | `/home/ubuntu/.hermes` |
+<!-- | `VM_MOUNT_SUBDIR` | `hermes-agent-home` | -->
+<!-- | `VM_GUEST_MOUNT_PATH` | `/home/ubuntu/.hermes` | -->
 | `VM_DOCUMENTS_MOUNT_SUBDIR` | `hermes-agent-documents` |
 | `VM_DOCUMENTS_GUEST_MOUNT_PATH` | `/home/ubuntu/documents` |
 | `HERMES_REPO_DIR` | `/home/ubuntu/hermes-agent` |
-| `HERMES_SESSIONS_DIR` | `/home/ubuntu/.local/state/hermes/sessions` |
 | `VM_EXEC_READY_MAX_ATTEMPTS` | `12` |
 | `VM_EXEC_READY_SLEEP_SECONDS` | `5` |
 | `VM_APT_PREREQUISITES` | `git curl ca-certificates` |
@@ -133,13 +132,14 @@ Behavior:
 7. Checks the latest Ubuntu LTS release best-effort and warns when the pinned release is stale.
 8. Continues even when the Ubuntu LTS lookup fails or cannot be parsed.
 9. Prompts for interactive selection when no workspace argument is provided.
-10. Creates `<workspace>/hermes-agent-home` if it is missing.
+<!-- 10. Creates `<workspace>/hermes-agent-home` if it is missing. -->
 11. Creates `<workspace>/hermes-agent-documents` if it is missing.
 12. Builds the instance name from the pinned Hermes semver, South Africa date,
     South Africa time, and workspace.
 13. Runs `multipass launch` with the pinned Ubuntu release, CPU, memory, and disk.
 14. Stops the new VM before attaching the workspace mounts.
-15. Attaches the Hermes persistence and documents paths with explicit native Multipass mounts.
+<!-- 15. Attaches the Hermes persistence and documents paths with explicit native Multipass mounts. -->
+15. Attaches the documents path with an explicit native Multipass mount.
 16. Starts the VM again after the native mounts are in place.
 
 The current VM naming format is:
@@ -158,7 +158,7 @@ The current create workflow mounts these host paths into the VM:
 
 | Host path | VM path | Purpose |
 |---|---|---|
-| `<workspace>/hermes-agent-home` | `/home/ubuntu/.hermes` | Hermes home mount |
+<!-- | `<workspace>/hermes-agent-home` | `/home/ubuntu/.hermes` | Hermes home mount | -->
 | `<workspace>/hermes-agent-documents` | `/home/ubuntu/documents` | documents mount |
 
 ## `scripts/shared/multipass/hermes-agent-vm-install`
@@ -201,21 +201,20 @@ Behavior:
 7. Checks the latest Hermes Agent release best-effort and warns when the pinned version is stale.
 8. Continues even when the Hermes release lookup fails or cannot be parsed.
 9. Starts a selected stopped or suspended VM automatically.
-10. Validates that the selected VM uses the Hermes persistence mount target from config.
+<!-- 10. Validates that the selected VM uses the Hermes persistence mount target from config. -->
+10. The previous Hermes persistence mount-target validation is intentionally disabled for now.
 11. Waits for `multipass exec` readiness with bounded retries and prints each attempt.
 12. Prints a success line when the selected VM becomes exec-ready.
 13. Ensures `/home/ubuntu/.hermes` exists as a directory inside the VM.
-14. Uses the mounted `/home/ubuntu/.hermes` path directly as the Hermes home.
-15. Rejects any `HERMES_REPO_DIR` or `HERMES_SESSIONS_DIR` that equals or lives under `HERMES_HOME_DIR`.
-16. Keeps `/home/ubuntu/.hermes/sessions` as a managed symlink to `/home/ubuntu/.local/state/hermes/sessions`, because the sessions SQLite WAL files must stay off the host-mounted Hermes home.
-17. Migrates an existing `/home/ubuntu/.hermes/sessions` directory into the VM-local sessions path when safe, fixes wrong symlinks automatically, and fails clearly if migration would merge two non-empty locations.
-18. Checks each configured apt prerequisite individually and installs only missing packages whose dpkg status is not `install ok installed`.
-19. Installs Homebrew only when `VM_BREW_PACKAGES` is non-empty and Brew is missing.
-20. Checks each configured Brew package individually and installs only missing packages.
-21. Installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the configured installer URL, matching branch, Hermes home, and explicit repo checkout path.
-22. Requires `main` mode to set `HERMES_INSTALL_URL`, `HERMES_AGENT_VERSION`, and `HERMES_AGENT_RELEASE_TAG` all to `main`, and otherwise requires the tagged installer URL to match `HERMES_AGENT_RELEASE_TAG`.
-23. Verifies that Hermes dashboard support is available after the install completes and fails clearly if the installed environment lacks the required dashboard dependencies.
-24. Delegates to the upstream Hermes installer as-is.
+14. Uses `/home/ubuntu/.hermes` as the Hermes home path.
+15. Rejects any `HERMES_REPO_DIR` that equals or lives under `HERMES_HOME_DIR`.
+16. Checks each configured apt prerequisite individually and installs only missing packages whose dpkg status is not `install ok installed`.
+17. Installs Homebrew only when `VM_BREW_PACKAGES` is non-empty and Brew is missing.
+18. Checks each configured Brew package individually and installs only missing packages.
+19. Installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the configured installer URL, matching branch, Hermes home, and explicit repo checkout path.
+20. Requires `main` mode to set `HERMES_INSTALL_URL`, `HERMES_AGENT_VERSION`, and `HERMES_AGENT_RELEASE_TAG` all to `main`, and otherwise requires the tagged installer URL to match `HERMES_AGENT_RELEASE_TAG`.
+21. Verifies that Hermes dashboard support is available after the install completes and fails clearly if the installed environment lacks the required dashboard dependencies.
+22. Delegates to the upstream Hermes installer as-is.
 
 ## `scripts/shared/multipass/hermes-agent-vm-run`
 
@@ -242,7 +241,8 @@ Behavior:
 5. Groups the list by workspace in alphabetical order and sorts newest to oldest within each workspace.
 6. Starts a selected stopped or suspended VM automatically.
 7. Waits for `multipass exec` readiness with bounded retries.
-8. Validates that the selected VM uses the configured Hermes mount target.
+<!-- 8. Validates that the selected VM uses the configured Hermes mount target. -->
+8. The previous Hermes mount-target validation is intentionally disabled for now.
 9. Checks the gateway with `hermes gateway status`, parses the real gateway state from the status output, and starts it when needed.
 10. Derives the dashboard port from the official base port `9119` plus the configured workspace offset.
 11. Uses port `19119` for `ezirius` and `29119` for `nala`.
@@ -282,7 +282,8 @@ Behavior:
 6. Groups the list by workspace in alphabetical order and sorts newest to oldest within each workspace.
 7. Starts a selected stopped or suspended VM automatically.
 8. Waits for `multipass exec` readiness with bounded retries.
-9. Validates that the selected VM uses the configured Hermes mount target.
+<!-- 9. Validates that the selected VM uses the configured Hermes mount target. -->
+9. The previous Hermes mount-target validation is intentionally disabled for now.
 10. Opens `nu` interactively when no command is provided, falling back to Brew shellenv when Nushell is installed but not already on `PATH`.
 11. Runs one explicit command plus all remaining arguments inside the selected VM when a command is provided.
 

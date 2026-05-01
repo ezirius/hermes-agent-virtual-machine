@@ -109,7 +109,7 @@ case "$1" in
   info)
     log_call "$*"
     printf 'Name: %s\n' "$2"
-    printf 'Mounts: /host/%s/hermes-agent-home => /home/ubuntu/.hermes-agent-home\n' "$2"
+    # printf 'Mounts: /host/%s/hermes-agent-home => /home/ubuntu/.hermes\n' "$2"
     ;;
   exec)
     vm_name="$2"
@@ -149,7 +149,7 @@ write_shared_config() {
   local base_dir="$2"
 
   cat > "$temp_dir/configs/shared/multipass/multipass-shared.conf" <<EOF
-VM_GUEST_MOUNT_PATH=/home/ubuntu/.hermes-agent-home
+# VM_GUEST_MOUNT_PATH=/home/ubuntu/.hermes
 VM_EXEC_READY_MAX_ATTEMPTS=3
 VM_EXEC_READY_SLEEP_SECONDS=0
 VM_HOME_DIR=/home/ubuntu

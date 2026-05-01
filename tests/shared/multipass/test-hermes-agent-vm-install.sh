@@ -208,30 +208,6 @@ mark_persisted_item_state() {
   printf '%s\n' "$state_name" > "$STATE_DIR/persisted-${item_name//\//_}.state"
 }
 
-sessions_link_state() {
-  if [[ -f "$STATE_DIR/sessions-link-state" ]]; then
-    cat "$STATE_DIR/sessions-link-state"
-  else
-    printf 'directory\n'
-  fi
-}
-
-sessions_target_state() {
-  if [[ -f "$STATE_DIR/sessions-target-state" ]]; then
-    cat "$STATE_DIR/sessions-target-state"
-  else
-    printf 'missing\n'
-  fi
-}
-
-set_sessions_link_state() {
-  printf '%s\n' "$1" > "$STATE_DIR/sessions-link-state"
-}
-
-set_sessions_target_state() {
-  printf '%s\n' "$1" > "$STATE_DIR/sessions-target-state"
-}
-
 mark_default_persisted_items_correct() {
   local temp_dir="$1"
   local item_name
@@ -343,47 +319,6 @@ INFOEOF
           printf 'directory\n' > "$STATE_DIR/hermes-home-state"
         fi
         ;;
-      *ensure_hermes_sessions_link*)
-        printf 'ensure-hermes-sessions-link\n' >> "$STATE_DIR/actions.log"
-        case "$(sessions_link_state)|$(sessions_target_state)" in
-          missing\|missing)
-            printf 'create-sessions-target\n' >> "$STATE_DIR/actions.log"
-            printf 'create-sessions-symlink\n' >> "$STATE_DIR/actions.log"
-            set_sessions_target_state empty
-            set_sessions_link_state correct-symlink
-            ;;
-          missing\|empty|missing\|nonempty)
-            printf 'create-sessions-symlink\n' >> "$STATE_DIR/actions.log"
-            set_sessions_link_state correct-symlink
-            ;;
-          correct-symlink\|*)
-            :
-            ;;
-          wrong-symlink\|missing)
-            printf 'create-sessions-target\n' >> "$STATE_DIR/actions.log"
-            printf 'replace-sessions-symlink\n' >> "$STATE_DIR/actions.log"
-            set_sessions_target_state empty
-            set_sessions_link_state correct-symlink
-            ;;
-          wrong-symlink\|empty|wrong-symlink\|nonempty)
-            printf 'replace-sessions-symlink\n' >> "$STATE_DIR/actions.log"
-            set_sessions_link_state correct-symlink
-            ;;
-          directory\|missing|directory\|empty)
-            printf 'migrate-sessions-directory\n' >> "$STATE_DIR/actions.log"
-            printf 'create-sessions-symlink\n' >> "$STATE_DIR/actions.log"
-            set_sessions_target_state nonempty
-            set_sessions_link_state correct-symlink
-            ;;
-          directory\|nonempty)
-            printf 'sessions_collision\n' >&2
-            exit 1
-            ;;
-          *)
-            exit 1
-            ;;
-        esac
-        ;;
       *check_persisted_hermes_file_link*|*check_persisted_hermes_dir_link*)
         item_name="${cmd_header##*link }"
         item_name="${item_name%% *}"
@@ -475,7 +410,6 @@ write_shared_config() {
   local hermes_agent_release_tag="${TEST_HERMES_AGENT_RELEASE_TAG:-v2026.4.23}"
   local hermes_install_url="${TEST_HERMES_INSTALL_URL:-https://raw.githubusercontent.com/NousResearch/hermes-agent/v2026.4.23/scripts/install.sh}"
   local hermes_repo_dir="${TEST_HERMES_REPO_DIR:-/home/ubuntu/hermes-agent}"
-  local hermes_sessions_dir="${TEST_HERMES_SESSIONS_DIR:-/home/ubuntu/.local/state/hermes/sessions}"
 
   printf '%s\n' \
     '# Shared Multipass defaults for Hermes agent virtual machines.' \
@@ -494,13 +428,12 @@ write_shared_config() {
     'VM_MEMORY=1G' \
     'VM_DISK=5G' \
     "VM_BASE_DIR=$base_dir" \
-    'VM_MOUNT_SUBDIR=hermes-agent-home' \
-    'VM_GUEST_MOUNT_PATH=/home/ubuntu/.hermes' \
+    '# VM_MOUNT_SUBDIR=hermes-agent-home' \
+    '# VM_GUEST_MOUNT_PATH=/home/ubuntu/.hermes' \
     'VM_USERNAME=ubuntu' \
     'VM_HOME_DIR=/home/ubuntu' \
     'HERMES_HOME_DIR=/home/ubuntu/.hermes' \
     "HERMES_REPO_DIR=$hermes_repo_dir" \
-    "HERMES_SESSIONS_DIR=$hermes_sessions_dir" \
     'VM_EXEC_READY_MAX_ATTEMPTS=4' \
     'VM_EXEC_READY_SLEEP_SECONDS=0' \
     "VM_APT_PREREQUISITES='git curl ca-certificates'" \
@@ -542,8 +475,6 @@ setup_vm_state() {
   : > "$temp_dir/state/installed-brew"
   : > "$temp_dir/state/dashboard-supported"
   printf 'missing\n' > "$temp_dir/state/hermes-home-state"
-  printf 'directory\n' > "$temp_dir/state/sessions-link-state"
-  printf 'missing\n' > "$temp_dir/state/sessions-target-state"
   printf '0\n' > "$temp_dir/state/exec-ready-failures-before-success"
   : > "$temp_dir/state/exec-ready-attempts"
   cat > "$temp_dir/state/multipass-list.csv" <<'EOF'
@@ -879,98 +810,6 @@ test_rejects_repo_checkout_path_inside_hermes_home() {
   assert_contains "$output_file" 'ERROR: HERMES_REPO_DIR must not be inside HERMES_HOME_DIR: /home/ubuntu/.hermes/hermes-agent' 'fails clearly when the repo checkout path is inside Hermes home'
 }
 
-test_creates_vm_local_sessions_symlink_when_missing() {
-  local temp_dir output_file base_dir
-  temp_dir="$(mktemp -d)"
-  output_file="$temp_dir/output.log"
-  base_dir="$temp_dir/workspaces"
-  trap 'rm -rf "$temp_dir"' RETURN
-  make_fake_repo "$temp_dir"
-  setup_common_stubs "$temp_dir"
-  setup_vm_state "$temp_dir"
-  mkdir -p "$base_dir"
-  write_shared_config "$temp_dir" "$base_dir"
-  printf 'missing\n' > "$temp_dir/state/sessions-link-state"
-  printf 'missing\n' > "$temp_dir/state/sessions-target-state"
-  printf 'git\n' > "$temp_dir/state/installed-apt"
-
-  if ! run_in_fake_repo "$temp_dir" "$output_file" hermes-agent-0-11-0-20260428-181134-ezirius; then
-    cat "$output_file" >&2
-    fail 'hermes-agent-vm-install should create the VM-local sessions target and symlink when missing'
-  fi
-
-  assert_contains "$temp_dir/state/actions.log" 'create-sessions-target' 'creates the VM-local sessions target when missing'
-  assert_contains "$temp_dir/state/actions.log" 'create-sessions-symlink' 'creates the managed sessions symlink when missing'
-}
-
-test_migrates_existing_sessions_directory_to_vm_local_state() {
-  local temp_dir output_file base_dir
-  temp_dir="$(mktemp -d)"
-  output_file="$temp_dir/output.log"
-  base_dir="$temp_dir/workspaces"
-  trap 'rm -rf "$temp_dir"' RETURN
-  make_fake_repo "$temp_dir"
-  setup_common_stubs "$temp_dir"
-  setup_vm_state "$temp_dir"
-  mkdir -p "$base_dir"
-  write_shared_config "$temp_dir" "$base_dir"
-  printf 'directory\n' > "$temp_dir/state/sessions-link-state"
-  printf 'missing\n' > "$temp_dir/state/sessions-target-state"
-  printf 'git\n' > "$temp_dir/state/installed-apt"
-
-  if ! run_in_fake_repo "$temp_dir" "$output_file" hermes-agent-0-11-0-20260428-181134-ezirius; then
-    cat "$output_file" >&2
-    fail 'hermes-agent-vm-install should migrate the mounted sessions directory to VM-local state'
-  fi
-
-  assert_contains "$temp_dir/state/actions.log" 'migrate-sessions-directory' 'moves the existing sessions directory into VM-local state'
-  assert_contains "$temp_dir/state/actions.log" 'create-sessions-symlink' 'replaces the sessions directory with the managed symlink after migration'
-}
-
-test_replaces_wrong_sessions_symlink() {
-  local temp_dir output_file base_dir
-  temp_dir="$(mktemp -d)"
-  output_file="$temp_dir/output.log"
-  base_dir="$temp_dir/workspaces"
-  trap 'rm -rf "$temp_dir"' RETURN
-  make_fake_repo "$temp_dir"
-  setup_common_stubs "$temp_dir"
-  setup_vm_state "$temp_dir"
-  mkdir -p "$base_dir"
-  write_shared_config "$temp_dir" "$base_dir"
-  printf 'wrong-symlink\n' > "$temp_dir/state/sessions-link-state"
-  printf 'empty\n' > "$temp_dir/state/sessions-target-state"
-  printf 'git\n' > "$temp_dir/state/installed-apt"
-
-  if ! run_in_fake_repo "$temp_dir" "$output_file" hermes-agent-0-11-0-20260428-181134-ezirius; then
-    cat "$output_file" >&2
-    fail 'hermes-agent-vm-install should replace an incorrect sessions symlink automatically'
-  fi
-
-  assert_contains "$temp_dir/state/actions.log" 'replace-sessions-symlink' 'replaces a wrong sessions symlink with the configured target'
-}
-
-test_fails_when_sessions_migration_would_merge_two_non_empty_locations() {
-  local temp_dir output_file base_dir
-  temp_dir="$(mktemp -d)"
-  output_file="$temp_dir/output.log"
-  base_dir="$temp_dir/workspaces"
-  trap 'rm -rf "$temp_dir"' RETURN
-  make_fake_repo "$temp_dir"
-  setup_common_stubs "$temp_dir"
-  setup_vm_state "$temp_dir"
-  mkdir -p "$base_dir"
-  write_shared_config "$temp_dir" "$base_dir"
-  printf 'directory\n' > "$temp_dir/state/sessions-link-state"
-  printf 'nonempty\n' > "$temp_dir/state/sessions-target-state"
-
-  if run_in_fake_repo "$temp_dir" "$output_file" hermes-agent-0-11-0-20260428-181134-ezirius; then
-    fail 'hermes-agent-vm-install should fail when sessions migration would merge two non-empty locations'
-  fi
-
-  assert_contains "$output_file" 'ERROR: Sessions migration would merge /home/ubuntu/.hermes/sessions into non-empty /home/ubuntu/.local/state/hermes/sessions' 'fails clearly when both sessions locations contain data'
-}
-
 test_uses_passed_vm_name_and_installs_missing_software() {
   local temp_dir output_file base_dir
   temp_dir="$(mktemp -d)"
@@ -1217,14 +1056,10 @@ test_allows_main_installer_mode_only_when_version_and_release_tag_are_main
 test_rejects_main_installer_mode_when_version_or_release_tag_are_not_main
 test_rejects_mismatched_tagged_installer_url_and_release_tag
 test_rejects_repo_checkout_path_inside_hermes_home
-test_creates_vm_local_sessions_symlink_when_missing
-test_migrates_existing_sessions_directory_to_vm_local_state
-test_replaces_wrong_sessions_symlink
-test_fails_when_sessions_migration_would_merge_two_non_empty_locations
 test_uses_passed_vm_name_and_installs_missing_software
 test_fails_when_vm_never_becomes_exec_ready
 test_treats_non_installed_dpkg_states_as_missing_apt_packages
-test_rejects_legacy_partial_home_mounts
+# test_rejects_legacy_partial_home_mounts
 test_preserves_correct_hermes_link_when_everything_is_present
 test_skips_installed_brew_package_even_when_command_is_not_on_path
 test_skips_homebrew_bootstrap_when_brew_is_installed_but_not_on_path
