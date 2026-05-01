@@ -101,7 +101,10 @@ This script currently:
 14. creates `<workspace>/<VM_MOUNT_SUBDIR>` when it is missing
 15. creates `<workspace>/<VM_DOCUMENTS_MOUNT_SUBDIR>` when it is missing
 16. names the instance as `hermes-agent-<normalized-semver>-<date>-<time>-<workspace>`
-17. launches Multipass with the pinned Ubuntu release, CPU, memory, disk, and both configured mount paths from the shared config
+17. launches Multipass with the pinned Ubuntu release, CPU, memory, and disk
+18. stops the new VM before attaching the workspace mounts
+19. attaches both configured workspace mount paths with explicit native Multipass mounts
+20. starts the VM again after the native mounts are in place
 
 ### `scripts/shared/multipass/hermes-agent-vm-install`
 
@@ -118,19 +121,17 @@ This script currently:
 9. checks the latest Hermes Agent release best-effort and warns when the pinned version is stale
 10. starts a selected stopped or suspended VM automatically
 11. validates that the selected VM mount target matches `VM_GUEST_MOUNT_PATH`
-12. ensures the Hermes persistence root exists
-13. ensures the persistent Hermes state directory exists
-14. ensures `~/.hermes` exists as a local directory inside the VM
-15. ensures the configured persisted Hermes files and directories are linked inside `~/.hermes`
-16. waits for exec readiness with bounded retries and per-attempt output
-17. checks each configured apt prerequisite individually and installs only missing packages whose dpkg status is not `install ok installed`
-18. installs Homebrew only when Brew packages are configured and Brew is missing
-19. checks each configured Brew package individually and installs only missing packages
-20. installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the pinned release tag for both the installer script and the cloned checkout
+12. ensures `~/.hermes` exists as a directory inside the VM
+13. uses the mounted `~/.hermes` path directly as the Hermes home
+14. waits for exec readiness with bounded retries and per-attempt output
+15. checks each configured apt prerequisite individually and installs only missing packages whose dpkg status is not `install ok installed`
+16. installs Homebrew only when Brew packages are configured and Brew is missing
+17. checks each configured Brew package individually and installs only missing packages
+18. validates that `HERMES_INSTALL_URL`, `HERMES_AGENT_VERSION`, and `HERMES_AGENT_RELEASE_TAG` describe the same target, with `main` allowed only when all three values are explicitly in main mode
+19. passes `HERMES_HOME_DIR` as Hermes home state and `HERMES_REPO_DIR` as the cloned checkout path, rejecting any checkout path under `HERMES_HOME_DIR`
+20. installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the configured installer URL and matching branch for the cloned checkout
 21. verifies that Hermes dashboard support is available after the install completes and fails clearly if the installed environment lacks the required dashboard dependencies
-22. restores the persisted symlinks for `.env`, `auth.json`, and `config.yaml` when upstream setup overwrites them with local files, including reruns on already installed VMs
-23. leaves the live Hermes checkout under `~/.hermes/hermes-agent` on the VM-local filesystem
-24. delegates to the upstream Hermes installer as-is
+22. delegates to the upstream Hermes installer as-is
 
 ### `scripts/shared/multipass/hermes-agent-vm-bootstrap`
 
@@ -149,6 +150,7 @@ This script currently:
 11. runs the create workflow for the selected workspace
 12. resolves the newest Hermes agent virtual machine for that workspace
 13. runs the install workflow against the resolved virtual machine
+14. runs the run workflow against the same resolved virtual machine
 
 ### `scripts/shared/multipass/hermes-agent-vm-run`
 

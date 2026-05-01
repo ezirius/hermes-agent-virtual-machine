@@ -62,7 +62,8 @@ It currently owns:
 - shared workspace base directory
 - shared mount subdirectory and guest mount path
 - VM username and home path
-- Hermes persistence-root and persisted symlink paths
+- Hermes home path
+- Hermes repo checkout path
 - dashboard base port and workspace dashboard offsets
 - apt prerequisite packages
 - optional Brew-managed packages
@@ -80,12 +81,10 @@ The current pinned values are:
 | `VM_MEMORY` | `1G` |
 | `VM_DISK` | `5G` |
 | `VM_MOUNT_SUBDIR` | `hermes-agent-home` |
-| `VM_GUEST_MOUNT_PATH` | `/home/ubuntu/.hermes-agent-home` |
+| `VM_GUEST_MOUNT_PATH` | `/home/ubuntu/.hermes` |
 | `VM_DOCUMENTS_MOUNT_SUBDIR` | `hermes-agent-documents` |
 | `VM_DOCUMENTS_GUEST_MOUNT_PATH` | `/home/ubuntu/documents` |
-| `HERMES_PERSIST_ROOT` | `/home/ubuntu/.hermes-agent-home` |
-| `HERMES_STATE_DIRNAME` | `.hermes` |
-| `HERMES_LINK_PATH` | `/home/ubuntu/.hermes` |
+| `HERMES_REPO_DIR` | `/home/ubuntu/hermes-agent` |
 | `VM_EXEC_READY_MAX_ATTEMPTS` | `12` |
 | `VM_EXEC_READY_SLEEP_SECONDS` | `5` |
 | `VM_APT_PREREQUISITES` | `git curl ca-certificates` |
@@ -136,8 +135,10 @@ Behavior:
 11. Creates `<workspace>/hermes-agent-documents` if it is missing.
 12. Builds the instance name from the pinned Hermes semver, South Africa date,
     South Africa time, and workspace.
-13. Runs `multipass launch` with the pinned Ubuntu release, CPU, memory, disk,
-     the Hermes persistence mount path, and the documents mount path from the shared config.
+13. Runs `multipass launch` with the pinned Ubuntu release, CPU, memory, and disk.
+14. Stops the new VM before attaching the workspace mounts.
+15. Attaches the Hermes persistence and documents paths with explicit native Multipass mounts.
+16. Starts the VM again after the native mounts are in place.
 
 The current VM naming format is:
 
@@ -155,7 +156,7 @@ The current create workflow mounts these host paths into the VM:
 
 | Host path | VM path | Purpose |
 |---|---|---|
-| `<workspace>/hermes-agent-home` | `/home/ubuntu/.hermes-agent-home` | Hermes persistence root |
+| `<workspace>/hermes-agent-home` | `/home/ubuntu/.hermes` | Hermes home mount |
 | `<workspace>/hermes-agent-documents` | `/home/ubuntu/documents` | documents mount |
 
 ## `scripts/shared/multipass/hermes-agent-vm-install`
@@ -201,17 +202,16 @@ Behavior:
 10. Validates that the selected VM uses the Hermes persistence mount target from config.
 11. Waits for `multipass exec` readiness with bounded retries and prints each attempt.
 12. Prints a success line when the selected VM becomes exec-ready.
-13. Ensures the persistence root exists at `/home/ubuntu/.hermes-agent-home/.hermes`.
-14. Ensures `/home/ubuntu/.hermes` exists as a local directory inside the VM.
-15. Ensures the configured persisted Hermes files and directories are linked inside `/home/ubuntu/.hermes`.
-16. Leaves the live Hermes checkout under `/home/ubuntu/.hermes/hermes-agent` on the VM-local filesystem.
-17. Checks each configured apt prerequisite individually and installs only missing packages whose dpkg status is not `install ok installed`.
-18. Installs Homebrew only when `VM_BREW_PACKAGES` is non-empty and Brew is missing.
-19. Checks each configured Brew package individually and installs only missing packages.
-20. Installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the pinned release tag for both the installer script and the cloned checkout.
+13. Ensures `/home/ubuntu/.hermes` exists as a directory inside the VM.
+14. Uses the mounted `/home/ubuntu/.hermes` path directly as the Hermes home.
+15. Rejects any `HERMES_REPO_DIR` that equals or lives under `HERMES_HOME_DIR`.
+16. Checks each configured apt prerequisite individually and installs only missing packages whose dpkg status is not `install ok installed`.
+17. Installs Homebrew only when `VM_BREW_PACKAGES` is non-empty and Brew is missing.
+18. Checks each configured Brew package individually and installs only missing packages.
+19. Installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the configured installer URL, matching branch, Hermes home, and explicit repo checkout path.
+20. Requires `main` mode to set `HERMES_INSTALL_URL`, `HERMES_AGENT_VERSION`, and `HERMES_AGENT_RELEASE_TAG` all to `main`, and otherwise requires the tagged installer URL to match `HERMES_AGENT_RELEASE_TAG`.
 21. Verifies that Hermes dashboard support is available after the install completes and fails clearly if the installed environment lacks the required dashboard dependencies.
-22. Restores the persisted symlinks for `.env`, `auth.json`, and `config.yaml` when upstream setup overwrites them with local files, including reruns on already installed VMs.
-23. Delegates to the upstream Hermes installer as-is.
+22. Delegates to the upstream Hermes installer as-is.
 
 ## `scripts/shared/multipass/hermes-agent-vm-run`
 

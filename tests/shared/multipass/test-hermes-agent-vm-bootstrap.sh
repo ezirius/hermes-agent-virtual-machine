@@ -4,8 +4,8 @@
 # This test covers:
 # - help output and argument validation
 # - workspace selection by direct argument or interactive selector
-# - clean exits on q and EOF before create or install work
-# - create followed by install for the newest workspace VM by name timestamp
+# - clean exits on q and EOF before create, install, or run work
+# - create followed by install and run for the newest workspace VM by name timestamp
 # - workspace-scoped VM resolution rather than unrelated newer VM names
 # - documentation headers for the active bootstrap script and test file
 #
@@ -67,11 +67,18 @@ make_fake_repo() {
   cp "$SCRIPT_SOURCE" "$temp_dir/scripts/shared/multipass/hermes-agent-vm-bootstrap"
   cp "$ROOT/scripts/shared/multipass/hermes-agent-vm-create" "$temp_dir/scripts/shared/multipass/hermes-agent-vm-create"
   cp "$ROOT/scripts/shared/multipass/hermes-agent-vm-install" "$temp_dir/scripts/shared/multipass/hermes-agent-vm-install"
+  cat > "$temp_dir/scripts/shared/multipass/hermes-agent-vm-run" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+
+printf 'run %s\n' "$1" >> "${TEST_STATE_DIR:?}/bootstrap.log"
+EOF
   cp "$ROOT/libs/shared/shared/common.sh" "$temp_dir/libs/shared/shared/common.sh"
   chmod +x \
     "$temp_dir/scripts/shared/multipass/hermes-agent-vm-bootstrap" \
     "$temp_dir/scripts/shared/multipass/hermes-agent-vm-create" \
-    "$temp_dir/scripts/shared/multipass/hermes-agent-vm-install"
+    "$temp_dir/scripts/shared/multipass/hermes-agent-vm-install" \
+    "$temp_dir/scripts/shared/multipass/hermes-agent-vm-run"
 }
 
 write_command_stub() {
@@ -225,13 +232,19 @@ case "$1" in
       cat <<INFOEOF
 Name:           $vm_name
 State:          Running
-Mounts:         $(workspace_mount_source "$workspace_name") => /home/ubuntu/.hermes-agent-home
+        Mounts:         $(workspace_mount_source "$workspace_name") => /home/ubuntu/.hermes
 INFOEOF
     else
       exit 1
     fi
     ;;
   start)
+    log_call "$*"
+    ;;
+  stop)
+    log_call "$*"
+    ;;
+  mount)
     log_call "$*"
     ;;
   exec)
@@ -344,7 +357,7 @@ write_shared_config() {
     '# Shared Multipass defaults for Hermes agent virtual machines.' \
     'HERMES_AGENT_VERSION=0.11.0' \
     'HERMES_AGENT_RELEASE_TAG=v2026.4.23' \
-    'HERMES_INSTALL_URL=https://raw.githubusercontent.com/NousResearch/hermes-agent/main/scripts/install.sh' \
+    'HERMES_INSTALL_URL=https://raw.githubusercontent.com/NousResearch/hermes-agent/v2026.4.23/scripts/install.sh' \
     'HERMES_RELEASE_API_URL=https://api.github.com/repos/NousResearch/hermes-agent/releases/latest' \
     'HERMES_RELEASE_CONNECT_TIMEOUT_SECONDS=5' \
     'HERMES_RELEASE_MAX_TIMEOUT_SECONDS=10' \
@@ -358,15 +371,13 @@ write_shared_config() {
     'VM_DISK=5G' \
     "VM_BASE_DIR=$base_dir" \
     'VM_MOUNT_SUBDIR=hermes-agent-home' \
-    'VM_GUEST_MOUNT_PATH=/home/ubuntu/.hermes-agent-home' \
+    'VM_GUEST_MOUNT_PATH=/home/ubuntu/.hermes' \
     'VM_DOCUMENTS_MOUNT_SUBDIR=hermes-agent-documents' \
     'VM_DOCUMENTS_GUEST_MOUNT_PATH=/home/ubuntu/documents' \
     'VM_USERNAME=ubuntu' \
     'VM_HOME_DIR=/home/ubuntu' \
     'HERMES_HOME_DIR=/home/ubuntu/.hermes' \
-    'HERMES_PERSIST_ROOT=/home/ubuntu/.hermes-agent-home/.hermes' \
-    "HERMES_PERSIST_FILES='.env config.yaml SOUL.md AGENTS.md'" \
-    "HERMES_PERSIST_DIRS='cron sessions logs pairing hooks image_cache audio_cache memories skills whatsapp'" \
+    'HERMES_REPO_DIR=/home/ubuntu/hermes-agent' \
     'VM_EXEC_READY_MAX_ATTEMPTS=4' \
     'VM_EXEC_READY_SLEEP_SECONDS=0' \
     "VM_APT_PREREQUISITES='git curl ca-certificates'" \
@@ -380,6 +391,7 @@ setup_vm_state() {
   mkdir -p "$temp_dir/state/workspaces"
   : > "$temp_dir/state/multipass.log"
   : > "$temp_dir/state/actions.log"
+  : > "$temp_dir/state/bootstrap.log"
   : > "$temp_dir/state/installed-apt"
   : > "$temp_dir/state/installed-brew"
   printf 'missing\n' > "$temp_dir/state/hermes-home-state"
@@ -500,6 +512,7 @@ test_lists_workspaces_and_quits_on_q() {
   assert_contains "$output_file" 'Select a workspace, or q to quit: ' 'prompts inline for workspace selection'
   assert_not_contains "$temp_dir/state/multipass.log" 'launch' 'does not create a VM when the user quits'
   assert_not_contains "$temp_dir/state/multipass.log" 'exec hermes-agent' 'does not start install work when the user quits'
+  assert_not_contains "$temp_dir/state/bootstrap.log" 'run hermes-agent' 'does not start run work when the user quits'
 }
 
 test_exits_cleanly_on_eof() {
@@ -547,6 +560,9 @@ test_reprompts_and_bootstraps_selected_workspace() {
   assert_contains "$temp_dir/state/multipass.log" "list --format csv" 'lists virtual machines after creation to resolve the newest one'
   assert_contains "$temp_dir/state/multipass.log" "exec $expected_name -- true" 'installs into the resolved newest workspace VM'
   assert_contains "$temp_dir/state/actions.log" 'hermes-install' 'runs the install workflow after create'
+  assert_contains "$temp_dir/state/multipass.log" 'v2026.4.23/scripts/install.sh' 'runs the tagged Hermes installer during bootstrap'
+  assert_contains "$temp_dir/state/multipass.log" '--dir /home/ubuntu/hermes-agent' 'passes the Hermes repo checkout path during bootstrap install'
+  assert_contains "$temp_dir/state/bootstrap.log" "run $expected_name" 'runs the resolved newest workspace VM after install'
 }
 
 test_uses_newest_vm_name_for_selected_workspace_only() {
@@ -574,6 +590,7 @@ test_uses_newest_vm_name_for_selected_workspace_only() {
   assert_contains "$temp_dir/state/multipass.log" "exec $expected_name -- true" 'installs into the newest name-timestamped VM for the selected workspace'
   assert_not_contains "$temp_dir/state/multipass.log" "exec $older_name -- true" 'does not install into the older same-workspace VM'
   assert_not_contains "$temp_dir/state/multipass.log" "exec $unrelated_name -- true" 'does not install into a newer VM from another workspace'
+  assert_contains "$temp_dir/state/bootstrap.log" "run $expected_name" 'runs the newest name-timestamped VM for the selected workspace after install'
 }
 
 test_documentation_headers() {

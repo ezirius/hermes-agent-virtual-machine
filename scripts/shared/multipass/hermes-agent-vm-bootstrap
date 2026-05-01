@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create and install one Hermes agent virtual machine with the shared Multipass defaults.
+# Create, install, and run one Hermes agent virtual machine with the shared Multipass defaults.
 
 set -euo pipefail
 
@@ -14,7 +14,7 @@ SELECTED_WORKSPACE=''
 show_usage() {
   show_help "Usage: $(basename "$0") [workspace]
 
-Create a Hermes agent virtual machine and install the configured software inside it.
+Create a Hermes agent virtual machine, install the configured software inside it, and then run it.
 
 Arguments:
   workspace   Optional workspace directory name under the configured base directory.
@@ -169,6 +169,12 @@ run_install() {
   "$SCRIPT_DIR/hermes-agent-vm-install" "$vm_name"
 }
 
+run_vm() {
+  local vm_name="$1"
+
+  "$SCRIPT_DIR/hermes-agent-vm-run" "$vm_name"
+}
+
 main() {
   local root_path
   local workspace_name=''
@@ -200,6 +206,7 @@ main() {
   run_create "$workspace_name"
   vm_name="$(newest_virtual_machine_for_workspace "$workspace_name")"
   run_install "$vm_name"
+  run_vm "$vm_name"
 }
 
 main "$@"

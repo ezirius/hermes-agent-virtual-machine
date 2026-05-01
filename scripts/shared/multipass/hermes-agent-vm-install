@@ -38,9 +38,7 @@ load_shared_config() {
   require_config_value 'VM_HOME_DIR'
   require_config_value 'VM_APT_PREREQUISITES'
   require_config_value 'HERMES_HOME_DIR'
-  require_config_value 'HERMES_PERSIST_ROOT'
-  require_config_value 'HERMES_PERSIST_FILES'
-  require_config_value 'HERMES_PERSIST_DIRS'
+  require_config_value 'HERMES_REPO_DIR'
   require_config_value 'VM_EXEC_READY_MAX_ATTEMPTS'
   require_config_value 'VM_EXEC_READY_SLEEP_SECONDS'
   require_config_value 'HERMES_AGENT_VERSION'
@@ -292,172 +290,16 @@ ensure_virtual_machine_running() {
   esac
 }
 
-ensure_persist_root() {
-  local vm_name="$1"
-  local quoted_persist_root
-
-  quoted_persist_root="$(shell_quote "$HERMES_PERSIST_ROOT")"
-  run_vm_bash "$vm_name" "# ensure_persist_root
-mkdir -p $quoted_persist_root"
-}
-
 ensure_local_hermes_home_dir() {
   local vm_name="$1"
   local quoted_home_dir
 
   quoted_home_dir="$(shell_quote "$HERMES_HOME_DIR")"
   run_vm_bash "$vm_name" "# ensure_local_hermes_home_dir
-if [[ -L $quoted_home_dir ]]; then
-  rm -rf $quoted_home_dir
-fi
 if [[ -e $quoted_home_dir && ! -d $quoted_home_dir ]]; then
   exit 1
 fi
 mkdir -p $quoted_home_dir"
-}
-
-persisted_hermes_file_link_is_correct() {
-  local vm_name="$1"
-  local item_name="$2"
-  local quoted_item_path
-
-  quoted_item_path="$(shell_quote "$HERMES_HOME_DIR/$item_name")"
-  run_vm_bash "$vm_name" "# check_persisted_hermes_file_link $item_name
-[[ -L $quoted_item_path ]] && [[ \"\$(readlink $quoted_item_path)\" == \"$HERMES_PERSIST_ROOT/$item_name\" ]]"
-}
-
-persisted_hermes_dir_link_is_correct() {
-  local vm_name="$1"
-  local item_name="$2"
-  local quoted_item_path
-
-  quoted_item_path="$(shell_quote "$HERMES_HOME_DIR/$item_name")"
-  run_vm_bash "$vm_name" "# check_persisted_hermes_dir_link $item_name
-[[ -L $quoted_item_path ]] && [[ \"\$(readlink $quoted_item_path)\" == \"$HERMES_PERSIST_ROOT/$item_name\" ]]"
-}
-
-persisted_hermes_path_exists() {
-  local vm_name="$1"
-  local item_name="$2"
-  local quoted_item_path
-
-  quoted_item_path="$(shell_quote "$HERMES_HOME_DIR/$item_name")"
-  run_vm_bash "$vm_name" "# check_persisted_hermes_path_exists $item_name
-[[ -e $quoted_item_path || -L $quoted_item_path ]]"
-}
-
-ensure_persisted_hermes_file_link() {
-  local vm_name="$1"
-  local item_name="$2"
-  local quoted_item_path
-  local quoted_persist_path
-
-  quoted_item_path="$(shell_quote "$HERMES_HOME_DIR/$item_name")"
-  quoted_persist_path="$(shell_quote "$HERMES_PERSIST_ROOT/$item_name")"
-  run_vm_bash "$vm_name" "# ensure_persisted_hermes_file_link $item_name
-touch $quoted_persist_path
-ln -s $quoted_persist_path $quoted_item_path"
-}
-
-ensure_persisted_hermes_dir_link() {
-  local vm_name="$1"
-  local item_name="$2"
-  local quoted_item_path
-  local quoted_persist_path
-
-  quoted_item_path="$(shell_quote "$HERMES_HOME_DIR/$item_name")"
-  quoted_persist_path="$(shell_quote "$HERMES_PERSIST_ROOT/$item_name")"
-  run_vm_bash "$vm_name" "# ensure_persisted_hermes_dir_link $item_name
-mkdir -p $quoted_persist_path
-ln -s $quoted_persist_path $quoted_item_path"
-}
-
-ensure_persisted_hermes_layout() {
-  local vm_name="$1"
-  local item_name
-
-  ensure_persist_root "$vm_name"
-  ensure_local_hermes_home_dir "$vm_name"
-
-  for item_name in $HERMES_PERSIST_FILES; do
-    if persisted_hermes_file_link_is_correct "$vm_name" "$item_name"; then
-      :
-    else
-      if persisted_hermes_file_is_post_install_repairable "$item_name" && persisted_hermes_file_was_overwritten "$vm_name" "$item_name"; then
-        continue
-      fi
-      if persisted_hermes_path_exists "$vm_name" "$item_name"; then
-        fail "Unexpected persisted Hermes path in $vm_name: $HERMES_HOME_DIR/$item_name"
-      fi
-      ensure_persisted_hermes_file_link "$vm_name" "$item_name"
-    fi
-  done
-
-  for item_name in $HERMES_PERSIST_DIRS; do
-    if persisted_hermes_dir_link_is_correct "$vm_name" "$item_name"; then
-      :
-    else
-      if persisted_hermes_path_exists "$vm_name" "$item_name"; then
-        fail "Unexpected persisted Hermes path in $vm_name: $HERMES_HOME_DIR/$item_name"
-      fi
-      ensure_persisted_hermes_dir_link "$vm_name" "$item_name"
-    fi
-  done
-}
-
-persisted_hermes_file_was_overwritten() {
-  local vm_name="$1"
-  local item_name="$2"
-  local quoted_item_path
-
-  quoted_item_path="$(shell_quote "$HERMES_HOME_DIR/$item_name")"
-  run_vm_bash "$vm_name" "# check_overwritten_persisted_hermes_file $item_name
-[[ -f $quoted_item_path && ! -L $quoted_item_path ]]"
-}
-
-persisted_hermes_file_is_post_install_repairable() {
-  local item_name="$1"
-
-  case "$item_name" in
-    .env|auth.json|config.yaml)
-      return 0
-      ;;
-  esac
-
-  return 1
-}
-
-repair_overwritten_persisted_hermes_file() {
-  local vm_name="$1"
-  local item_name="$2"
-  local quoted_item_path
-  local quoted_persist_path
-
-  quoted_item_path="$(shell_quote "$HERMES_HOME_DIR/$item_name")"
-  quoted_persist_path="$(shell_quote "$HERMES_PERSIST_ROOT/$item_name")"
-  run_vm_bash "$vm_name" "# repair_overwritten_persisted_hermes_file $item_name
-mv $quoted_item_path $quoted_persist_path
-ln -s $quoted_persist_path $quoted_item_path"
-}
-
-repair_overwritten_hermes_files_after_install() {
-  local vm_name="$1"
-  local item_name
-  local repaired_any='false'
-
-  printf 'Checking persisted Hermes files in %s\n' "$vm_name"
-
-  for item_name in .env auth.json config.yaml; do
-    if persisted_hermes_file_was_overwritten "$vm_name" "$item_name"; then
-      print_amber "Restoring persisted Hermes file link in $vm_name: $item_name"
-      repair_overwritten_persisted_hermes_file "$vm_name" "$item_name"
-      repaired_any='true'
-    fi
-  done
-
-  if [[ "$repaired_any" == 'false' ]]; then
-    printf 'Skipping persisted Hermes files in %s: already correct\n' "$vm_name"
-  fi
 }
 
 package_is_installed() {
@@ -550,18 +392,35 @@ command -v hermes >/dev/null 2>&1 || exit 1
 hermes --help >/dev/null 2>&1"
 }
 
-hermes_installer_url() {
-  case "$HERMES_INSTALL_URL" in
-    *"/$HERMES_AGENT_RELEASE_TAG/"*)
-      printf '%s\n' "$HERMES_INSTALL_URL"
+validate_hermes_repo_dir() {
+  case "$HERMES_REPO_DIR" in
+    "$HERMES_HOME_DIR"|"$HERMES_HOME_DIR"/*)
+      fail "HERMES_REPO_DIR must not be inside HERMES_HOME_DIR: $HERMES_REPO_DIR"
       ;;
+  esac
+}
+
+validate_hermes_install_target() {
+  local installer_ref
+
+  case "$HERMES_INSTALL_URL" in
     */main/*)
-      printf '%s\n' "${HERMES_INSTALL_URL/main/$HERMES_AGENT_RELEASE_TAG}"
+      [[ "$HERMES_AGENT_VERSION" == 'main' && "$HERMES_AGENT_RELEASE_TAG" == 'main' ]] || fail 'HERMES_INSTALL_URL points to main, so HERMES_AGENT_VERSION and HERMES_AGENT_RELEASE_TAG must both be main.'
+      ;;
+    *'/scripts/install.sh')
+      installer_ref="${HERMES_INSTALL_URL%/scripts/install.sh}"
+      installer_ref="${installer_ref##*/}"
+      [[ -n "$installer_ref" ]] || fail "Unsupported Hermes installer URL format: $HERMES_INSTALL_URL"
+      [[ "$installer_ref" == "$HERMES_AGENT_RELEASE_TAG" ]] || fail "HERMES_INSTALL_URL release tag does not match HERMES_AGENT_RELEASE_TAG: $installer_ref != $HERMES_AGENT_RELEASE_TAG"
       ;;
     *)
       fail "Unsupported Hermes installer URL format: $HERMES_INSTALL_URL"
       ;;
   esac
+}
+
+hermes_installer_url() {
+  printf '%s\n' "$HERMES_INSTALL_URL"
 }
 
 hermes_dashboard_is_supported() {
@@ -589,13 +448,15 @@ install_hermes() {
   local quoted_install_url
   local quoted_release_tag
   local quoted_home_dir
+  local quoted_repo_dir
 
   quoted_install_url="$(shell_quote "$(hermes_installer_url)")"
   quoted_release_tag="$(shell_quote "$HERMES_AGENT_RELEASE_TAG")"
   quoted_home_dir="$(shell_quote "$HERMES_HOME_DIR")"
+  quoted_repo_dir="$(shell_quote "$HERMES_REPO_DIR")"
   print_amber "Installing Hermes Agent in $vm_name"
   run_vm_bash "$vm_name" "# install_hermes
-curl -fsSL $quoted_install_url | bash -s -- --branch $quoted_release_tag --hermes-home $quoted_home_dir"
+curl -fsSL $quoted_install_url | bash -s -- --branch $quoted_release_tag --hermes-home $quoted_home_dir --dir $quoted_repo_dir"
 }
 
 install_missing_software() {
@@ -646,13 +507,12 @@ install_missing_software() {
 
   ensure_hermes_dashboard_support "$vm_name"
 
-  repair_overwritten_hermes_files_after_install "$vm_name"
 }
 
 ensure_hermes_persistence_layout() {
   local vm_name="$1"
 
-  ensure_persisted_hermes_layout "$vm_name"
+  ensure_local_hermes_home_dir "$vm_name"
 }
 
 main() {
@@ -669,7 +529,11 @@ main() {
 
   root_path="$(repo_root_from_script_path "$SCRIPT_PATH")"
   load_shared_config "$root_path"
-  warn_if_pinned_hermes_agent_version_is_stale
+  validate_hermes_install_target
+  validate_hermes_repo_dir
+  if [[ "$HERMES_AGENT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    warn_if_pinned_hermes_agent_version_is_stale
+  fi
   require_command multipass
   load_virtual_machine_records
 
