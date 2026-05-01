@@ -213,8 +213,9 @@ Behavior:
 18. Checks each configured Brew package individually and installs only missing packages.
 19. Installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the configured installer URL, matching branch, Hermes home, and explicit repo checkout path.
 20. Requires `main` mode to set `HERMES_INSTALL_URL`, `HERMES_AGENT_VERSION`, and `HERMES_AGENT_RELEASE_TAG` all to `main`, and otherwise requires the tagged installer URL to match `HERMES_AGENT_RELEASE_TAG`.
-21. Verifies that Hermes dashboard support is available after the install completes and fails clearly if the installed environment lacks the required dashboard dependencies.
-22. Delegates to the upstream Hermes installer as-is.
+21. Removes any existing Hermes gateway user service, installs the Hermes gateway system service, and ensures the system service is running.
+22. Verifies that Hermes dashboard support is available after the install completes and fails clearly if the installed environment lacks the required dashboard dependencies.
+23. Delegates to the upstream Hermes installer as-is.
 
 ## `scripts/shared/multipass/hermes-agent-vm-run`
 
@@ -243,10 +244,10 @@ Behavior:
 7. Waits for `multipass exec` readiness with bounded retries.
 <!-- 8. Validates that the selected VM uses the configured Hermes mount target. -->
 8. The previous Hermes mount-target validation is intentionally disabled for now.
-9. Checks the gateway with `hermes gateway status`, parses the real gateway state from the status output, and starts it when needed.
+9. Checks the gateway with `hermes gateway status --system`, parses the real gateway state from the status output, and starts it when needed.
 10. Derives the dashboard port from the official base port `9119` plus the configured workspace offset.
 11. Uses port `19119` for `ezirius` and `29119` for `nala`.
-12. Uses `hermes gateway start` only when a real gateway service is installed; otherwise it falls back to background `hermes gateway run`.
+12. Starts the Hermes gateway system service only when it is installed but stopped, and fails clearly when the VM still has only the user service or no system service.
 13. Verifies that Hermes dashboard support is available before attempting to start the dashboard.
 14. Treats the dashboard as running only when the Hermes dashboard HTTP status endpoint responds on the derived port.
 15. Tracks the background dashboard process with a PID file and waits for an already-starting dashboard before deciding to restart it.

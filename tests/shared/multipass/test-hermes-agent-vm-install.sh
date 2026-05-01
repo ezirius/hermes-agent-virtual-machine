@@ -377,8 +377,48 @@ INFOEOF
       *check_hermes_command*)
         command_is_installed hermes
         ;;
+      *resolve_hermes_command_path*)
+        if command_is_installed hermes; then
+          printf '/home/ubuntu/.local/bin/hermes\n'
+        else
+          exit 1
+        fi
+        ;;
       *check_dashboard_command*)
         [[ -f "$STATE_DIR/dashboard-supported" ]]
+        ;;
+      *check_gateway_user_service_install*)
+        [[ -f "$STATE_DIR/gateway-user-service-installed-$vm_name" ]]
+        ;;
+      *check_gateway_system_service_install*)
+        [[ -f "$STATE_DIR/gateway-system-service-installed-$vm_name" ]]
+        ;;
+      *check_gateway_system_service_running*)
+        [[ -f "$STATE_DIR/gateway-system-service-running-$vm_name" ]]
+        ;;
+      *stop_gateway_user_service*)
+        printf 'stop-gateway-user-service\n' >> "$STATE_DIR/actions.log"
+        rm -f "$STATE_DIR/gateway-system-service-running-$vm_name"
+        ;;
+      *uninstall_gateway_user_service*)
+        printf 'uninstall-gateway-user-service\n' >> "$STATE_DIR/actions.log"
+        rm -f "$STATE_DIR/gateway-user-service-installed-$vm_name"
+        ;;
+      *install_gateway_system_service*)
+        if [[ -f "$STATE_DIR/gateway-system-service-install-fails-$vm_name" ]]; then
+          printf 'gateway install failed\n' >&2
+          exit 1
+        fi
+        printf 'install-gateway-system-service\n' >> "$STATE_DIR/actions.log"
+        : > "$STATE_DIR/gateway-system-service-installed-$vm_name"
+        ;;
+      *start_gateway_system_service*)
+        if [[ -f "$STATE_DIR/gateway-system-service-start-fails-$vm_name" ]]; then
+          printf 'gateway start failed\n' >&2
+          exit 1
+        fi
+        printf 'start-gateway-system-service\n' >> "$STATE_DIR/actions.log"
+        : > "$STATE_DIR/gateway-system-service-running-$vm_name"
         ;;
       *install_hermes*)
         : > "$STATE_DIR/hermes-installed"
@@ -810,6 +850,171 @@ test_rejects_repo_checkout_path_inside_hermes_home() {
   assert_contains "$output_file" 'ERROR: HERMES_REPO_DIR must not be inside HERMES_HOME_DIR: /home/ubuntu/.hermes/hermes-agent' 'fails clearly when the repo checkout path is inside Hermes home'
 }
 
+test_migrates_gateway_user_service_to_system_service() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260428-181134-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir"
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  printf 'git\ncurl\nca-certificates\n' > "$temp_dir/state/installed-apt"
+  printf 'nushell\n' > "$temp_dir/state/installed-brew"
+  : > "$temp_dir/state/brew-installed"
+  : > "$temp_dir/state/hermes-installed"
+  : > "$temp_dir/state/gateway-user-service-installed-$vm_name"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-install should migrate the gateway from user service to system service'
+  fi
+
+  assert_contains "$temp_dir/state/actions.log" 'stop-gateway-user-service' 'stops the existing gateway user service before migration'
+  assert_contains "$temp_dir/state/actions.log" 'uninstall-gateway-user-service' 'uninstalls the existing gateway user service before migration'
+  assert_contains "$temp_dir/state/actions.log" 'install-gateway-system-service' 'installs the gateway system service during migration'
+  assert_contains "$temp_dir/state/actions.log" 'start-gateway-system-service' 'starts the gateway system service during migration'
+}
+
+test_installs_and_starts_gateway_system_service_when_missing() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260428-181134-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir"
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  printf 'git\ncurl\nca-certificates\n' > "$temp_dir/state/installed-apt"
+  printf 'nushell\n' > "$temp_dir/state/installed-brew"
+  : > "$temp_dir/state/brew-installed"
+  : > "$temp_dir/state/hermes-installed"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-install should install and start the gateway system service when it is missing'
+  fi
+
+  assert_contains "$temp_dir/state/actions.log" 'install-gateway-system-service' 'installs the missing gateway system service'
+  assert_contains "$temp_dir/state/actions.log" 'start-gateway-system-service' 'starts the missing gateway system service after installation'
+}
+
+test_skips_gateway_system_service_when_already_installed_and_running() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260428-181134-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir"
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  printf 'git\ncurl\nca-certificates\n' > "$temp_dir/state/installed-apt"
+  printf 'nushell\n' > "$temp_dir/state/installed-brew"
+  : > "$temp_dir/state/brew-installed"
+  : > "$temp_dir/state/hermes-installed"
+  : > "$temp_dir/state/gateway-system-service-installed-$vm_name"
+  : > "$temp_dir/state/gateway-system-service-running-$vm_name"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-install should skip gateway system service changes when it is already installed and running'
+  fi
+
+  assert_not_contains "$temp_dir/state/actions.log" 'install-gateway-system-service' 'does not reinstall an already installed gateway system service'
+  assert_not_contains "$temp_dir/state/actions.log" 'start-gateway-system-service' 'does not restart an already running gateway system service'
+  assert_contains "$output_file" 'Skipping Hermes gateway system service in hermes-agent-0-11-0-20260428-181134-ezirius: already installed' 'prints a plain skip line when the gateway system service is already installed'
+  assert_contains "$output_file" 'Skipping Hermes gateway system service in hermes-agent-0-11-0-20260428-181134-ezirius: already running' 'prints a plain skip line when the gateway system service is already running'
+}
+
+test_starts_gateway_system_service_when_installed_but_stopped() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260428-181134-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir"
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  printf 'git\ncurl\nca-certificates\n' > "$temp_dir/state/installed-apt"
+  printf 'nushell\n' > "$temp_dir/state/installed-brew"
+  : > "$temp_dir/state/brew-installed"
+  : > "$temp_dir/state/hermes-installed"
+  : > "$temp_dir/state/gateway-system-service-installed-$vm_name"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-install should start the gateway system service when it is installed but stopped'
+  fi
+
+  assert_not_contains "$temp_dir/state/actions.log" 'install-gateway-system-service' 'does not reinstall the gateway system service when it is already installed'
+  assert_contains "$temp_dir/state/actions.log" 'start-gateway-system-service' 'starts the installed gateway system service when it is stopped'
+  assert_contains "$output_file" 'Skipping Hermes gateway system service in hermes-agent-0-11-0-20260428-181134-ezirius: already installed' 'prints a plain install skip line when the gateway system service is already installed'
+}
+
+test_uses_explicit_hermes_path_for_gateway_system_service_commands() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260428-181134-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir"
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  printf 'git\ncurl\nca-certificates\n' > "$temp_dir/state/installed-apt"
+  printf 'nushell\n' > "$temp_dir/state/installed-brew"
+  : > "$temp_dir/state/brew-installed"
+  : > "$temp_dir/state/hermes-installed"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-install should use the explicit Hermes path for gateway system service commands'
+  fi
+
+  assert_contains "$temp_dir/state/multipass.log" '/home/ubuntu/.local/bin/hermes' 'resolves the explicit Hermes path for gateway system service commands'
+  assert_contains "$temp_dir/state/multipass.log" 'gateway install --system' 'uses the gateway system service install command after resolving the explicit Hermes path'
+  assert_contains "$temp_dir/state/multipass.log" 'gateway start --system' 'uses the gateway system service start command after resolving the explicit Hermes path'
+}
+
+test_surfaces_gateway_system_service_install_failure() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260428-181134-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir"
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  printf 'git\ncurl\nca-certificates\n' > "$temp_dir/state/installed-apt"
+  printf 'nushell\n' > "$temp_dir/state/installed-brew"
+  : > "$temp_dir/state/brew-installed"
+  : > "$temp_dir/state/hermes-installed"
+  : > "$temp_dir/state/gateway-system-service-install-fails-$vm_name"
+
+  if run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    fail 'hermes-agent-vm-install should fail clearly when gateway system service installation fails'
+  fi
+
+  assert_contains "$output_file" 'ERROR: Failed to install Hermes gateway system service in hermes-agent-0-11-0-20260428-181134-ezirius: gateway install failed' 'surfaces the real gateway system service install failure'
+}
+
 test_uses_passed_vm_name_and_installs_missing_software() {
   local temp_dir output_file base_dir
   temp_dir="$(mktemp -d)"
@@ -1056,6 +1261,12 @@ test_allows_main_installer_mode_only_when_version_and_release_tag_are_main
 test_rejects_main_installer_mode_when_version_or_release_tag_are_not_main
 test_rejects_mismatched_tagged_installer_url_and_release_tag
 test_rejects_repo_checkout_path_inside_hermes_home
+test_migrates_gateway_user_service_to_system_service
+test_installs_and_starts_gateway_system_service_when_missing
+test_skips_gateway_system_service_when_already_installed_and_running
+test_starts_gateway_system_service_when_installed_but_stopped
+test_uses_explicit_hermes_path_for_gateway_system_service_commands
+test_surfaces_gateway_system_service_install_failure
 test_uses_passed_vm_name_and_installs_missing_software
 test_fails_when_vm_never_becomes_exec_ready
 test_treats_non_installed_dpkg_states_as_missing_apt_packages

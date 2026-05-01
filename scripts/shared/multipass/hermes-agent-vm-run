@@ -339,15 +339,15 @@ workspace_dashboard_port() {
   printf '%s\n' "$((HERMES_DASHBOARD_PORT + offset))"
 }
 
-gateway_is_running() {
+gateway_system_service_is_running() {
   local vm_name="$1"
   local status_output=''
 
   if ! status_output="$(run_vm_bash "$vm_name" "# check_gateway_status
 if command -v hermes >/dev/null 2>&1; then
-  hermes gateway status 2>&1 || true
+  hermes gateway status --system 2>&1 || true
 elif [[ -x \"\$HOME/.local/bin/hermes\" ]]; then
-  \"\$HOME/.local/bin/hermes\" gateway status 2>&1 || true
+  \"\$HOME/.local/bin/hermes\" gateway status --system 2>&1 || true
 else
   exit 1
 fi")"; then
@@ -359,47 +359,71 @@ fi")"; then
   [[ "$status_output" == *'✓ Gateway is running'* ]]
 }
 
-gateway_service_is_installed() {
+gateway_user_service_is_installed() {
   local vm_name="$1"
 
-  run_vm_bash "$vm_name" "# check_gateway_service_install
-if [[ -f \"\$HOME/.config/systemd/user/hermes-gateway.service\" || -f /etc/systemd/system/hermes-gateway.service ]]; then
-  exit 0
-fi
-exit 1"
+  run_vm_bash "$vm_name" "# check_gateway_user_service_install
+[[ -f \"\$HOME/.config/systemd/user/hermes-gateway.service\" ]]"
 }
 
-start_gateway() {
+gateway_system_service_is_installed() {
   local vm_name="$1"
 
-  printf 'Starting gateway in %s\n' "$vm_name"
-  if gateway_service_is_installed "$vm_name" && run_vm_bash "$vm_name" "# start_gateway_service
+  run_vm_bash "$vm_name" "# check_gateway_system_service_install
+[[ -f /etc/systemd/system/hermes-gateway.service ]]"
+}
+
+resolve_hermes_command_path() {
+  local vm_name="$1"
+  local hermes_path=''
+
+  if ! hermes_path="$(run_vm_bash "$vm_name" "# resolve_hermes_command_path
 if command -v hermes >/dev/null 2>&1; then
-  hermes gateway start >/dev/null 2>&1
+  command -v hermes
+elif [[ -x \"\$HOME/.local/bin/hermes\" ]]; then
+  printf '%s\\n' \"\$HOME/.local/bin/hermes\"
 else
-  \"\$HOME/.local/bin/hermes\" gateway start >/dev/null 2>&1
-fi"; then
-    return 0
+  exit 1
+fi")"; then
+    fail "Hermes executable is missing in $vm_name"
   fi
 
-  run_vm_bash "$vm_name" "# start_gateway_run
-if command -v hermes >/dev/null 2>&1; then
-  nohup hermes gateway run > \"$HERMES_HOME_DIR/logs/gateway-run.log\" 2>&1 < /dev/null &
-else
-  nohup \"\$HOME/.local/bin/hermes\" gateway run > \"$HERMES_HOME_DIR/logs/gateway-run.log\" 2>&1 < /dev/null &
-fi"
+  [[ -n "$hermes_path" ]] || fail "Hermes executable is missing in $vm_name"
+  printf '%s\n' "$hermes_path"
+}
+
+start_gateway_system_service() {
+  local vm_name="$1"
+  local hermes_command_path
+  local quoted_hermes_command_path
+
+  hermes_command_path="$(resolve_hermes_command_path "$vm_name")"
+  quoted_hermes_command_path="$(shell_quote "$hermes_command_path")"
+  print_amber "Starting gateway in $vm_name"
+  if ! run_vm_bash "$vm_name" "# start_gateway_system_service
+sudo $quoted_hermes_command_path gateway start --system"; then
+    fail "Failed to start Hermes gateway system service in $vm_name: gateway start failed"
+  fi
 }
 
 ensure_gateway_running() {
   local vm_name="$1"
 
   printf 'Checking gateway in %s\n' "$vm_name"
-  if gateway_is_running "$vm_name"; then
+  if gateway_user_service_is_installed "$vm_name" && ! gateway_system_service_is_installed "$vm_name"; then
+    fail "Hermes gateway is configured as a user service in $vm_name. Re-run hermes-agent-vm-install to migrate it to the required system service."
+  fi
+
+  if ! gateway_system_service_is_installed "$vm_name"; then
+    fail "Hermes gateway system service is not installed in $vm_name. Re-run hermes-agent-vm-install."
+  fi
+
+  if gateway_system_service_is_running "$vm_name"; then
     printf 'Skipping gateway in %s: already running\n' "$vm_name"
     return 0
   fi
 
-  start_gateway "$vm_name"
+  start_gateway_system_service "$vm_name"
 }
 
 dashboard_is_running() {

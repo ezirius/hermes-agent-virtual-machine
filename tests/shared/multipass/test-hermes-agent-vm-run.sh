@@ -159,25 +159,31 @@ case "$1" in
     log_call "exec $vm_name -- bash -lc $command_text"
     case "$command_text" in
       '# check_gateway_status'*)
-        if [[ -f "$STATE_DIR/gateway-running-$vm_name" ]]; then
+        if [[ -f "$STATE_DIR/gateway-system-service-running-$vm_name" ]]; then
           printf '✓ Gateway is running (PID: 12345)\n  (Running manually, not as a system service)\n\nTo install as a service:\n  hermes gateway install\n  sudo hermes gateway install --system\n'
         else
           printf '✗ Gateway is not running\n\nTo start:\n  hermes gateway run      # Run in foreground\n  hermes gateway install  # Install as user service\n  sudo hermes gateway install --system  # Install as boot-time system service\n'
         fi
         ;;
-      '# check_gateway_service_install'*)
-        [[ -f "$STATE_DIR/gateway-service-installed-$vm_name" ]]
+      '# check_gateway_user_service_install'*)
+        [[ -f "$STATE_DIR/gateway-user-service-installed-$vm_name" ]]
+        ;;
+      '# check_gateway_system_service_install'*)
+        [[ -f "$STATE_DIR/gateway-system-service-installed-$vm_name" ]]
+        ;;
+      '# resolve_hermes_command_path'*)
+        printf '/home/ubuntu/.local/bin/hermes\n'
+        ;;
+      '# start_gateway_system_service'*)
+        if [[ -f "$STATE_DIR/gateway-system-service-start-fails-$vm_name" ]]; then
+          printf 'gateway start failed\n' >&2
+          exit 1
+        fi
+        : > "$STATE_DIR/gateway-system-service-running-$vm_name"
+        printf 'start-gateway-system-service\n' >> "$STATE_DIR/actions.log"
         ;;
       '# check_dashboard_command'*)
         [[ -f "$STATE_DIR/dashboard-supported" ]]
-        ;;
-      '# start_gateway_service'*)
-        : > "$STATE_DIR/gateway-running-$vm_name"
-        printf 'start-gateway-service\n' >> "$STATE_DIR/actions.log"
-        ;;
-      '# start_gateway_run'*)
-        : > "$STATE_DIR/gateway-running-$vm_name"
-        printf 'start-gateway-run\n' >> "$STATE_DIR/actions.log"
         ;;
       '# check_dashboard_health'*)
         if [[ -f "$STATE_DIR/dashboard-health-failures-$vm_name" ]]; then
@@ -299,6 +305,7 @@ test_starts_stopped_vm_and_opens_browser_then_cli_on_macos() {
   setup_vm_state "$temp_dir" "$vm_name" Stopped 192.0.2.10
   mkdir -p "$base_dir"
   write_shared_config "$temp_dir" "$base_dir"
+  : > "$temp_dir/state/gateway-system-service-installed-$vm_name"
 
   if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
     cat "$output_file" >&2
@@ -307,7 +314,7 @@ test_starts_stopped_vm_and_opens_browser_then_cli_on_macos() {
 
   assert_contains "$output_file" $'ezirius\n1. hermes-agent-0-11-0-20260430-165606-ezirius | Running\n2. hermes-agent-0-11-0-20260430-110508-ezirius | Stopped\n\nnala\n3. hermes-agent-0-11-0-20260430-115951-nala | Running' 'lists workspaces alphabetically and VMs newest-to-oldest within each workspace'
   assert_contains "$temp_dir/state/multipass.log" "start $vm_name" 'starts a stopped VM before checking services'
-  assert_contains "$temp_dir/state/actions.log" 'start-gateway-run' 'starts the Hermes gateway in manual mode when no service is installed'
+  assert_contains "$temp_dir/state/actions.log" 'start-gateway-system-service' 'starts the Hermes gateway system service when it is installed but stopped'
   assert_contains "$temp_dir/state/actions.log" '--port 19119' 'starts the dashboard on the ezirius derived port'
   assert_contains "$temp_dir/state/browser.log" 'http://192.0.2.10:19119' 'opens the derived dashboard URL in the default browser on macOS'
   assert_contains "$temp_dir/state/actions.log" 'open-hermes-tui' 'opens the Hermes TUI on the VM every run'
@@ -327,7 +334,8 @@ test_skips_dashboard_restart_and_still_opens_browser_when_dashboard_is_running_o
   setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.11
   mkdir -p "$base_dir"
   write_shared_config "$temp_dir" "$base_dir"
-  : > "$temp_dir/state/gateway-running-$vm_name"
+  : > "$temp_dir/state/gateway-system-service-installed-$vm_name"
+  : > "$temp_dir/state/gateway-system-service-running-$vm_name"
   : > "$temp_dir/state/dashboard-running-$vm_name"
 
   if ! TEST_UNAME=Linux run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
@@ -352,15 +360,14 @@ test_uses_service_gateway_start_when_gateway_service_is_installed() {
   setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.11
   mkdir -p "$base_dir"
   write_shared_config "$temp_dir" "$base_dir"
-  : > "$temp_dir/state/gateway-service-installed-$vm_name"
+  : > "$temp_dir/state/gateway-system-service-installed-$vm_name"
 
   if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
     cat "$output_file" >&2
     fail 'hermes-agent-vm-run should use service gateway start when a service is installed'
   fi
 
-  assert_contains "$temp_dir/state/actions.log" 'start-gateway-service' 'uses the service gateway start path when a service unit is installed'
-  assert_not_contains "$temp_dir/state/actions.log" 'start-gateway-run' 'does not fall back to manual gateway mode when a service unit is installed'
+  assert_contains "$temp_dir/state/actions.log" 'start-gateway-system-service' 'uses the gateway system service start path when a system service unit is installed'
 }
 
 test_waits_for_existing_dashboard_process_before_restarting() {
@@ -375,7 +382,8 @@ test_waits_for_existing_dashboard_process_before_restarting() {
   setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.10
   mkdir -p "$base_dir"
   write_shared_config "$temp_dir" "$base_dir"
-  : > "$temp_dir/state/gateway-running-$vm_name"
+  : > "$temp_dir/state/gateway-system-service-installed-$vm_name"
+  : > "$temp_dir/state/gateway-system-service-running-$vm_name"
   : > "$temp_dir/state/dashboard-pid-alive-$vm_name"
   : > "$temp_dir/state/dashboard-running-$vm_name"
   printf '1\n' > "$temp_dir/state/dashboard-health-failures-$vm_name"
@@ -401,6 +409,7 @@ test_fails_for_unknown_workspace_dashboard_port_mapping() {
   setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.12
   mkdir -p "$base_dir"
   write_shared_config "$temp_dir" "$base_dir"
+  : > "$temp_dir/state/gateway-system-service-installed-$vm_name"
 
   if run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
     fail 'hermes-agent-vm-run should fail when the workspace has no configured dashboard port offset'
@@ -422,6 +431,8 @@ test_fails_clearly_when_dashboard_support_is_missing() {
   rm -f "$temp_dir/state/dashboard-supported"
   mkdir -p "$base_dir"
   write_shared_config "$temp_dir" "$base_dir"
+  : > "$temp_dir/state/gateway-system-service-installed-$vm_name"
+  : > "$temp_dir/state/gateway-system-service-running-$vm_name"
 
   if run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
     fail 'hermes-agent-vm-run should fail when Hermes dashboard support is missing'
@@ -442,6 +453,8 @@ test_surfaces_dashboard_startup_failure() {
   setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.10
   mkdir -p "$base_dir"
   write_shared_config "$temp_dir" "$base_dir"
+  : > "$temp_dir/state/gateway-system-service-installed-$vm_name"
+  : > "$temp_dir/state/gateway-system-service-running-$vm_name"
   printf 'uvicorn import failed\n' > "$temp_dir/state/dashboard-start-error-$vm_name"
 
   if run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
@@ -449,6 +462,118 @@ test_surfaces_dashboard_startup_failure() {
   fi
 
   assert_contains "$output_file" 'ERROR: Failed to start Hermes dashboard in hermes-agent-0-11-0-20260430-110508-ezirius: uvicorn import failed' 'surfaces the real dashboard startup error instead of only timing out'
+}
+
+test_skips_gateway_when_system_service_is_already_running() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260430-110508-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.10
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  : > "$temp_dir/state/gateway-system-service-installed-$vm_name"
+  : > "$temp_dir/state/gateway-system-service-running-$vm_name"
+  : > "$temp_dir/state/dashboard-running-$vm_name"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-run should skip gateway changes when the system service is already running'
+  fi
+
+  assert_not_contains "$temp_dir/state/actions.log" 'start-gateway-system-service' 'does not restart an already running gateway system service'
+  assert_contains "$output_file" 'Skipping gateway in hermes-agent-0-11-0-20260430-110508-ezirius: already running' 'prints a plain skip line when the gateway system service is already running'
+}
+
+test_starts_gateway_system_service_when_installed_but_stopped() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260430-110508-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.10
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  : > "$temp_dir/state/gateway-system-service-installed-$vm_name"
+
+  if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    cat "$output_file" >&2
+    fail 'hermes-agent-vm-run should start the gateway system service when it is installed but stopped'
+  fi
+
+  assert_contains "$temp_dir/state/actions.log" 'start-gateway-system-service' 'starts the gateway system service when it is installed but stopped'
+  assert_contains "$temp_dir/state/multipass.log" '/home/ubuntu/.local/bin/hermes' 'resolves the explicit Hermes path before starting the gateway system service'
+  assert_contains "$temp_dir/state/multipass.log" 'gateway start --system' 'uses the gateway system service start command after resolving the explicit Hermes path'
+}
+
+test_fails_when_only_gateway_user_service_is_installed() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260430-110508-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.10
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  : > "$temp_dir/state/gateway-user-service-installed-$vm_name"
+
+  if run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    fail 'hermes-agent-vm-run should fail when only the gateway user service is installed'
+  fi
+
+  assert_contains "$output_file" 'ERROR: Hermes gateway is configured as a user service in hermes-agent-0-11-0-20260430-110508-ezirius. Re-run hermes-agent-vm-install to migrate it to the required system service.' 'fails clearly when only the gateway user service is installed'
+}
+
+test_fails_when_gateway_system_service_is_missing() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260430-110508-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.10
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+
+  if run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    fail 'hermes-agent-vm-run should fail when the gateway system service is missing'
+  fi
+
+  assert_contains "$output_file" 'ERROR: Hermes gateway system service is not installed in hermes-agent-0-11-0-20260430-110508-ezirius. Re-run hermes-agent-vm-install.' 'fails clearly when the gateway system service is missing'
+}
+
+test_surfaces_gateway_system_service_start_failure() {
+  local temp_dir output_file base_dir vm_name
+  temp_dir="$(mktemp -d)"
+  output_file="$temp_dir/output.log"
+  base_dir="$temp_dir/workspaces"
+  vm_name='hermes-agent-0-11-0-20260430-110508-ezirius'
+  trap 'rm -rf "$temp_dir"' RETURN
+  make_fake_repo "$temp_dir"
+  setup_common_stubs "$temp_dir"
+  setup_vm_state "$temp_dir" "$vm_name" Running 192.0.2.10
+  mkdir -p "$base_dir"
+  write_shared_config "$temp_dir" "$base_dir"
+  : > "$temp_dir/state/gateway-system-service-installed-$vm_name"
+  : > "$temp_dir/state/gateway-system-service-start-fails-$vm_name"
+
+  if run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
+    fail 'hermes-agent-vm-run should fail clearly when starting the gateway system service fails'
+  fi
+
+  assert_contains "$output_file" 'ERROR: Failed to start Hermes gateway system service in hermes-agent-0-11-0-20260430-110508-ezirius: gateway start failed' 'surfaces the real gateway system service start failure'
 }
 
 test_help_and_documentation_headers() {
@@ -462,6 +587,9 @@ test_help_and_documentation_headers() {
   setup_vm_state "$temp_dir" 'hermes-agent-0-11-0-20260430-110508-ezirius' Running 192.0.2.10
   mkdir -p "$base_dir"
   write_shared_config "$temp_dir" "$base_dir"
+  : > "$temp_dir/state/gateway-system-service-installed-hermes-agent-0-11-0-20260430-110508-ezirius"
+  : > "$temp_dir/state/gateway-system-service-running-hermes-agent-0-11-0-20260430-110508-ezirius"
+  : > "$temp_dir/state/dashboard-running-hermes-agent-0-11-0-20260430-110508-ezirius"
 
   run_in_fake_repo "$temp_dir" "$output_file" --help || fail 'hermes-agent-vm-run --help should succeed'
   assert_contains "$output_file" 'Usage: hermes-agent-vm-run [vm-name]' 'shows help output'
@@ -472,6 +600,11 @@ test_help_and_documentation_headers() {
 test_starts_stopped_vm_and_opens_browser_then_cli_on_macos
 test_skips_dashboard_restart_and_still_opens_browser_when_dashboard_is_running_on_linux
 test_uses_service_gateway_start_when_gateway_service_is_installed
+test_skips_gateway_when_system_service_is_already_running
+test_starts_gateway_system_service_when_installed_but_stopped
+test_fails_when_only_gateway_user_service_is_installed
+test_fails_when_gateway_system_service_is_missing
+test_surfaces_gateway_system_service_start_failure
 test_waits_for_existing_dashboard_process_before_restarting
 test_fails_for_unknown_workspace_dashboard_port_mapping
 test_fails_clearly_when_dashboard_support_is_missing

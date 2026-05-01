@@ -392,6 +392,124 @@ command -v hermes >/dev/null 2>&1 || exit 1
 hermes --help >/dev/null 2>&1"
 }
 
+resolve_hermes_command_path() {
+  local vm_name="$1"
+  local hermes_path=''
+
+  if ! hermes_path="$(run_vm_bash "$vm_name" "# resolve_hermes_command_path
+if command -v hermes >/dev/null 2>&1; then
+  command -v hermes
+elif [[ -x \"\$HOME/.local/bin/hermes\" ]]; then
+  printf '%s\\n' \"\$HOME/.local/bin/hermes\"
+else
+  exit 1
+fi")"; then
+    fail "Hermes executable is missing in $vm_name"
+  fi
+
+  [[ -n "$hermes_path" ]] || fail "Hermes executable is missing in $vm_name"
+  printf '%s\n' "$hermes_path"
+}
+
+gateway_user_service_is_installed() {
+  local vm_name="$1"
+
+  run_vm_bash "$vm_name" "# check_gateway_user_service_install
+[[ -f \"\$HOME/.config/systemd/user/hermes-gateway.service\" ]]"
+}
+
+gateway_system_service_is_installed() {
+  local vm_name="$1"
+
+  run_vm_bash "$vm_name" "# check_gateway_system_service_install
+[[ -f /etc/systemd/system/hermes-gateway.service ]]"
+}
+
+gateway_system_service_is_running() {
+  local vm_name="$1"
+
+  run_vm_bash "$vm_name" "# check_gateway_system_service_running
+if command -v hermes >/dev/null 2>&1; then
+  hermes gateway status --system >/dev/null 2>&1
+else
+  \"\$HOME/.local/bin/hermes\" gateway status --system >/dev/null 2>&1
+fi"
+}
+
+stop_gateway_user_service() {
+  local vm_name="$1"
+
+  print_amber "Stopping Hermes gateway user service in $vm_name"
+  run_vm_bash "$vm_name" "# stop_gateway_user_service
+if command -v hermes >/dev/null 2>&1; then
+  hermes gateway stop >/dev/null 2>&1 || true
+else
+  \"\$HOME/.local/bin/hermes\" gateway stop >/dev/null 2>&1 || true
+fi"
+}
+
+uninstall_gateway_user_service() {
+  local vm_name="$1"
+
+  print_amber "Removing Hermes gateway user service in $vm_name"
+  run_vm_bash "$vm_name" "# uninstall_gateway_user_service
+if command -v hermes >/dev/null 2>&1; then
+  hermes gateway uninstall >/dev/null 2>&1
+else
+  \"\$HOME/.local/bin/hermes\" gateway uninstall >/dev/null 2>&1
+fi"
+}
+
+install_gateway_system_service() {
+  local vm_name="$1"
+  local hermes_command_path
+  local quoted_hermes_command_path
+
+  hermes_command_path="$(resolve_hermes_command_path "$vm_name")"
+  quoted_hermes_command_path="$(shell_quote "$hermes_command_path")"
+  print_amber "Installing Hermes gateway system service in $vm_name"
+  if ! run_vm_bash "$vm_name" "# install_gateway_system_service
+sudo $quoted_hermes_command_path gateway install --system"; then
+    fail "Failed to install Hermes gateway system service in $vm_name: gateway install failed"
+  fi
+}
+
+start_gateway_system_service() {
+  local vm_name="$1"
+  local hermes_command_path
+  local quoted_hermes_command_path
+
+  hermes_command_path="$(resolve_hermes_command_path "$vm_name")"
+  quoted_hermes_command_path="$(shell_quote "$hermes_command_path")"
+  print_amber "Starting Hermes gateway system service in $vm_name"
+  if ! run_vm_bash "$vm_name" "# start_gateway_system_service
+sudo $quoted_hermes_command_path gateway start --system"; then
+    fail "Failed to start Hermes gateway system service in $vm_name: gateway start failed"
+  fi
+}
+
+ensure_gateway_system_service() {
+  local vm_name="$1"
+
+  printf 'Checking Hermes gateway service mode in %s\n' "$vm_name"
+  if gateway_user_service_is_installed "$vm_name"; then
+    stop_gateway_user_service "$vm_name"
+    uninstall_gateway_user_service "$vm_name"
+  fi
+
+  if gateway_system_service_is_installed "$vm_name"; then
+    printf 'Skipping Hermes gateway system service in %s: already installed\n' "$vm_name"
+  else
+    install_gateway_system_service "$vm_name"
+  fi
+
+  if gateway_system_service_is_running "$vm_name"; then
+    printf 'Skipping Hermes gateway system service in %s: already running\n' "$vm_name"
+  else
+    start_gateway_system_service "$vm_name"
+  fi
+}
+
 validate_hermes_repo_dir() {
   case "$HERMES_REPO_DIR" in
     "$HERMES_HOME_DIR"|"$HERMES_HOME_DIR"/*)
@@ -505,6 +623,7 @@ install_missing_software() {
     install_hermes "$vm_name"
   fi
 
+  ensure_gateway_system_service "$vm_name"
   ensure_hermes_dashboard_support "$vm_name"
 
 }
