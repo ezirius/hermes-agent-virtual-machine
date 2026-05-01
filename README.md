@@ -64,6 +64,7 @@ It currently owns:
 - VM username and home path
 - Hermes home path
 - Hermes repo checkout path
+- Hermes sessions state path
 - dashboard base port and workspace dashboard offsets
 - apt prerequisite packages
 - optional Brew-managed packages
@@ -85,6 +86,7 @@ The current pinned values are:
 | `VM_DOCUMENTS_MOUNT_SUBDIR` | `hermes-agent-documents` |
 | `VM_DOCUMENTS_GUEST_MOUNT_PATH` | `/home/ubuntu/documents` |
 | `HERMES_REPO_DIR` | `/home/ubuntu/hermes-agent` |
+| `HERMES_SESSIONS_DIR` | `/home/ubuntu/.local/state/hermes/sessions` |
 | `VM_EXEC_READY_MAX_ATTEMPTS` | `12` |
 | `VM_EXEC_READY_SLEEP_SECONDS` | `5` |
 | `VM_APT_PREREQUISITES` | `git curl ca-certificates` |
@@ -204,14 +206,16 @@ Behavior:
 12. Prints a success line when the selected VM becomes exec-ready.
 13. Ensures `/home/ubuntu/.hermes` exists as a directory inside the VM.
 14. Uses the mounted `/home/ubuntu/.hermes` path directly as the Hermes home.
-15. Rejects any `HERMES_REPO_DIR` that equals or lives under `HERMES_HOME_DIR`.
-16. Checks each configured apt prerequisite individually and installs only missing packages whose dpkg status is not `install ok installed`.
-17. Installs Homebrew only when `VM_BREW_PACKAGES` is non-empty and Brew is missing.
-18. Checks each configured Brew package individually and installs only missing packages.
-19. Installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the configured installer URL, matching branch, Hermes home, and explicit repo checkout path.
-20. Requires `main` mode to set `HERMES_INSTALL_URL`, `HERMES_AGENT_VERSION`, and `HERMES_AGENT_RELEASE_TAG` all to `main`, and otherwise requires the tagged installer URL to match `HERMES_AGENT_RELEASE_TAG`.
-21. Verifies that Hermes dashboard support is available after the install completes and fails clearly if the installed environment lacks the required dashboard dependencies.
-22. Delegates to the upstream Hermes installer as-is.
+15. Rejects any `HERMES_REPO_DIR` or `HERMES_SESSIONS_DIR` that equals or lives under `HERMES_HOME_DIR`.
+16. Keeps `/home/ubuntu/.hermes/sessions` as a managed symlink to `/home/ubuntu/.local/state/hermes/sessions`, because the sessions SQLite WAL files must stay off the host-mounted Hermes home.
+17. Migrates an existing `/home/ubuntu/.hermes/sessions` directory into the VM-local sessions path when safe, fixes wrong symlinks automatically, and fails clearly if migration would merge two non-empty locations.
+18. Checks each configured apt prerequisite individually and installs only missing packages whose dpkg status is not `install ok installed`.
+19. Installs Homebrew only when `VM_BREW_PACKAGES` is non-empty and Brew is missing.
+20. Checks each configured Brew package individually and installs only missing packages.
+21. Installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the configured installer URL, matching branch, Hermes home, and explicit repo checkout path.
+22. Requires `main` mode to set `HERMES_INSTALL_URL`, `HERMES_AGENT_VERSION`, and `HERMES_AGENT_RELEASE_TAG` all to `main`, and otherwise requires the tagged installer URL to match `HERMES_AGENT_RELEASE_TAG`.
+23. Verifies that Hermes dashboard support is available after the install completes and fails clearly if the installed environment lacks the required dashboard dependencies.
+24. Delegates to the upstream Hermes installer as-is.
 
 ## `scripts/shared/multipass/hermes-agent-vm-run`
 

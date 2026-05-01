@@ -129,9 +129,10 @@ This script currently:
 17. checks each configured Brew package individually and installs only missing packages
 18. validates that `HERMES_INSTALL_URL`, `HERMES_AGENT_VERSION`, and `HERMES_AGENT_RELEASE_TAG` describe the same target, with `main` allowed only when all three values are explicitly in main mode
 19. passes `HERMES_HOME_DIR` as Hermes home state and `HERMES_REPO_DIR` as the cloned checkout path, rejecting any checkout path under `HERMES_HOME_DIR`
-20. installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the configured installer URL and matching branch for the cloned checkout
-21. verifies that Hermes dashboard support is available after the install completes and fails clearly if the installed environment lacks the required dashboard dependencies
-22. delegates to the upstream Hermes installer as-is
+20. keeps `~/.hermes/sessions` as a managed symlink to `HERMES_SESSIONS_DIR`, migrating an existing directory into VM-local state, fixing wrong symlinks, and failing clearly on non-empty merge collisions
+21. installs Hermes Agent only when `command -v hermes` and `hermes --help` do not both succeed, using the configured installer URL and matching branch for the cloned checkout
+22. verifies that Hermes dashboard support is available after the install completes and fails clearly if the installed environment lacks the required dashboard dependencies
+23. delegates to the upstream Hermes installer as-is
 
 ### `scripts/shared/multipass/hermes-agent-vm-bootstrap`
 
@@ -206,7 +207,7 @@ It is the right place for:
 - shared workspace base directory
 - shared mount subdirectory and guest mount path
 - VM username and home path
-- Hermes persistence-root and home-state paths
+- Hermes home-state, repo-checkout, and sessions-state paths
 - dashboard base port and workspace dashboard offsets
 - apt prerequisite packages
 - optional Brew-managed packages

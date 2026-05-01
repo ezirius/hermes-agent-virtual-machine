@@ -378,6 +378,7 @@ write_shared_config() {
     'VM_HOME_DIR=/home/ubuntu' \
     'HERMES_HOME_DIR=/home/ubuntu/.hermes' \
     'HERMES_REPO_DIR=/home/ubuntu/hermes-agent' \
+    'HERMES_SESSIONS_DIR=/home/ubuntu/.local/state/hermes/sessions' \
     'VM_EXEC_READY_MAX_ATTEMPTS=4' \
     'VM_EXEC_READY_SLEEP_SECONDS=0' \
     "VM_APT_PREREQUISITES='git curl ca-certificates'" \
