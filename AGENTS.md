@@ -172,7 +172,7 @@ This script currently:
 16. tracks the background dashboard process with a PID file and waits for an already-starting dashboard before deciding to restart it
 17. fails with the real dashboard startup error when the dashboard process exits or the HTTP status endpoint never becomes ready
 18. prints the dashboard URL and opens it in the default browser on every successful run once the dashboard is healthy
-19. opens a fresh Hermes CLI session on the VM every time the workflow runs
+19. opens a fresh Hermes TUI session on the VM every time the workflow runs
 
 ### `scripts/shared/multipass/hermes-agent-vm-shell`
 

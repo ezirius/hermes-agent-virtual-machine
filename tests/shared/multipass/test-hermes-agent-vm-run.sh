@@ -8,7 +8,7 @@
 # - gateway start when missing
 # - dashboard start on the derived workspace port when missing
 # - host default browser open on every successful run once the dashboard is healthy
-# - opening the Hermes CLI on the VM every time the run workflow completes
+# - opening the Hermes TUI on the VM every time the run workflow completes
 # - documentation headers for the active run script and test file
 #
 # It uses a temporary fake repo plus stubbed system commands so behaviour can be
@@ -207,7 +207,7 @@ case "$1" in
         fi
         ;;
       '# open_hermes_cli'*)
-        printf 'open-hermes-cli\n' >> "$STATE_DIR/actions.log"
+        printf 'open-hermes-tui %s\n' "$command_text" >> "$STATE_DIR/actions.log"
         ;;
       *)
         exit 1
@@ -303,7 +303,7 @@ test_starts_stopped_vm_and_opens_browser_then_cli_on_macos() {
 
   if ! run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
     cat "$output_file" >&2
-    fail 'hermes-agent-vm-run should start a stopped VM and open the dashboard/browser/CLI on macOS'
+    fail 'hermes-agent-vm-run should start a stopped VM and open the dashboard/browser/TUI on macOS'
   fi
 
   assert_contains "$output_file" $'ezirius\n1. hermes-agent-0-11-0-20260430-165606-ezirius | Running\n2. hermes-agent-0-11-0-20260430-110508-ezirius | Stopped\n\nnala\n3. hermes-agent-0-11-0-20260430-115951-nala | Running' 'lists workspaces alphabetically and VMs newest-to-oldest within each workspace'
@@ -311,7 +311,8 @@ test_starts_stopped_vm_and_opens_browser_then_cli_on_macos() {
   assert_contains "$temp_dir/state/actions.log" 'start-gateway-run' 'starts the Hermes gateway in manual mode when no service is installed'
   assert_contains "$temp_dir/state/actions.log" '--port 19119' 'starts the dashboard on the ezirius derived port'
   assert_contains "$temp_dir/state/browser.log" 'http://192.0.2.10:19119' 'opens the derived dashboard URL in the default browser on macOS'
-  assert_contains "$temp_dir/state/actions.log" 'open-hermes-cli' 'opens the Hermes CLI on the VM every run'
+  assert_contains "$temp_dir/state/actions.log" 'open-hermes-tui' 'opens the Hermes TUI on the VM every run'
+  assert_contains "$temp_dir/state/actions.log" '--tui' 'runs Hermes with the TUI flag'
   assert_not_contains "$output_file" 'Traceback (most recent call last):' 'does not print Python traceback noise while the dashboard health check retries during startup'
 }
 
@@ -332,12 +333,12 @@ test_skips_dashboard_restart_and_still_opens_browser_when_dashboard_is_running_o
 
   if ! TEST_UNAME=Linux run_in_fake_repo "$temp_dir" "$output_file" "$vm_name"; then
     cat "$output_file" >&2
-    fail 'hermes-agent-vm-run should skip restarting an already running dashboard and still open the CLI on Linux'
+    fail 'hermes-agent-vm-run should skip restarting an already running dashboard and still open the TUI on Linux'
   fi
 
   assert_not_contains "$temp_dir/state/actions.log" 'start-dashboard' 'does not restart the dashboard when the expected port is already listening'
   assert_contains "$temp_dir/state/browser.log" 'http://192.0.2.11:29119' 'opens the browser even when the dashboard is already running'
-  assert_contains "$temp_dir/state/actions.log" 'open-hermes-cli' 'still opens the Hermes CLI on the VM every run'
+  assert_contains "$temp_dir/state/actions.log" 'open-hermes-tui' 'still opens the Hermes TUI on the VM every run'
 }
 
 test_uses_service_gateway_start_when_gateway_service_is_installed() {
